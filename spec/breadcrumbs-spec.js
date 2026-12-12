@@ -188,6 +188,32 @@ describe("breadcrumbs", () => {
     expect(emptyPane.getElement().querySelector(":scope > .breadcrumbs")).toBeNull();
   });
 
+  it("moves an outstanding scroll back to the main window with its pane", async () => {
+    const workspace = lumine.workspace;
+    const extra = await workspace.detachPane(pane);
+    try {
+      view.scrollFrame.cancel();
+      const callbacks = [];
+      spyOn(extra.getDOMWindow(), "requestAnimationFrame").and.callFake((callback) =>
+        callbacks.push(callback),
+      );
+      const cancel = spyOn(extra.getDOMWindow(), "cancelAnimationFrame");
+      const schedule = spyOn(view.scrollFrame, "schedule").and.callThrough();
+      view.scheduleScrollToEnd();
+      view.scheduleScrollToEnd();
+      expect(callbacks.length).toBe(1);
+      await workspace.attachWindow(extra);
+      expect(cancel).toHaveBeenCalledWith(1);
+      expect(schedule.calls.mostRecent().args[0]).toBe(workspace.getMainWindow().getDOMWindow());
+
+      const width = spyOnProperty(view.element, "scrollWidth", "get").and.callThrough();
+      callbacks[0](1);
+      expect(width).not.toHaveBeenCalled();
+    } finally {
+      await workspace.discardEditorWindows();
+    }
+  });
+
   it("detaches the bar after the last pane item is closed", async () => {
     await pane.destroyItem(editor);
     expect(view.item).toBeNull();
