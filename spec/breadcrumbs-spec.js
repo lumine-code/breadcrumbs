@@ -357,6 +357,20 @@ describe("breadcrumbs", () => {
     expect(lumine.views.getView(editor).contains(document.activeElement)).toBe(true);
   });
 
+  it("tracks the preview head using the cached symbol tree and restores the path", async () => {
+    registryDisposable = main.consumeSymbolRegistry(makeRegistry());
+    editor.setCursorBufferPosition([3, 0]);
+    const symbols = () =>
+      Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"), (item) => item.textContent);
+    await waitForFrames(() => symbols().length === 2);
+    const session = editor.beginColumnSelection([3, 0]);
+    session.update([0, 0]);
+    expect(symbols()).toEqual(["Outer"]);
+    expect(editor.getCursorCount()).toBe(1);
+    session.cancel();
+    expect(symbols()).toEqual(["Outer", "inner"]);
+  });
+
   it("does no DOM, icon, or scroll work while the active symbol is unchanged", async () => {
     registryDisposable = main.consumeSymbolRegistry(makeRegistry());
     editor.setCursorBufferPosition([3, 0]);
