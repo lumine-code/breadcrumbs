@@ -124,17 +124,14 @@ describe("Breadcrumbs runtime ownership", () => {
     assert.equal(crumb.tagName, "BUTTON");
     crumb.click();
     await Promise.resolve();
-    assert.deepEqual(
-      value.revealPath.mock.calls.map((call) => call.arguments),
+    assert.deepEqual(globalThis.callArgs(value.revealPath), [
       [
-        [
-          path.join(directory, "document.txt"),
-          {
-            show: true,
-          },
-        ],
+        path.join(directory, "document.txt"),
+        {
+          show: true,
+        },
       ],
-    );
+    ]);
     second.dispose();
   });
 
@@ -198,7 +195,7 @@ describe("Breadcrumbs runtime ownership", () => {
     const controller = main.ensureController();
     cleanups.push(() => controller?.destroy());
     assert.equal(main.controller, null);
-    assert.ok(lumine.workspace.getElement().querySelectorAll(".breadcrumbs").length === 0);
+    assert.equal(lumine.workspace.getElement().querySelectorAll(".breadcrumbs").length, 0);
   });
 
   it("disposes the request-owned buffer listener when its symbol source is retired", (t) => {

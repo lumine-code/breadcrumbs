@@ -1,6 +1,5 @@
 const { describe, beforeEach, afterEach, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -193,7 +192,7 @@ describe("breadcrumbs", () => {
       view.scheduleScrollToEnd();
       assert.equal(callbacks.length, 1);
       await workspace.attachWindow(extra);
-      assert.ok(cancel.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [1])));
+      globalThis.assertCalledWith(cancel, 1);
       assert.equal(
         schedule.mock.calls.at(-1).arguments[0],
         workspace.getMainWindow().getDOMWindow(),
@@ -319,12 +318,7 @@ describe("breadcrumbs", () => {
       ["src", "sample.md"],
     );
     paths[0].click();
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        treeView.revealPath.mock.calls,
-        [source, { show: true }],
-      ),
-    );
+    globalThis.assertCalledWith(treeView.revealPath, source, { show: true });
 
     item.setPath(path.join(source, "renamed.md"));
     assert.equal(view.element.querySelectorAll(".breadcrumbs-path")[1].textContent, "renamed.md");
@@ -336,7 +330,7 @@ describe("breadcrumbs", () => {
 
     assert.equal(view.element.parentElement, pane.getElement());
     assert.equal(view.element.hidden, false);
-    assert.ok(view.element.querySelectorAll(".breadcrumbs-crumb").length === 0);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-crumb").length, 0);
   });
 
   it("shows the containing symbol path and jumps to a clicked symbol", async () => {
@@ -508,7 +502,7 @@ describe("breadcrumbs", () => {
     registry.tree = null;
     registryDisposable = main.consumeSymbolRegistry(registry);
     await Promise.resolve();
-    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-symbol").length, 0);
 
     editor.setCursorBufferPosition([3, 0]);
     registry.tree = restoredTree;
@@ -597,7 +591,7 @@ describe("breadcrumbs", () => {
     assert.equal(view.editor, null);
     assert.equal(view.element.hidden, true);
     assert.equal(view.element.querySelector(".breadcrumbs-path"), null);
-    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-symbol").length, 0);
   });
 
   it("loads symbols after the active editor is closed and another is opened", async () => {
@@ -647,12 +641,7 @@ describe("breadcrumbs", () => {
     assert.deepEqual(lumine.tooltips.findTooltips(paths[0]), []);
 
     paths[0].click();
-    assert.ok(
-      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
-        treeView.revealPath.mock.calls,
-        [source, { show: true }],
-      ),
-    );
+    globalThis.assertCalledWith(treeView.revealPath, source, { show: true });
   });
 
   it("keeps the project root for multiple roots or when configured", async () => {
@@ -752,12 +741,9 @@ describe("breadcrumbs", () => {
     });
 
     await view.revealPath("missing.js");
-    assert.ok(
-      console.warn.mock.calls.some((call) =>
-        isDeepStrictEqual(call.arguments, [
-          "breadcrumbs: could not reveal missing.js: not available",
-        ]),
-      ),
+    globalThis.assertCalledWith(
+      console.warn,
+      "breadcrumbs: could not reveal missing.js: not available",
     );
   });
 
@@ -809,7 +795,7 @@ describe("breadcrumbs", () => {
     }
   });
 
-  it("uses an exposed grammar when resolving config for a non-editor item", async () => {
+  it("uses an exposed grammar when resolving config for a non-editor item", () => {
     const item = makePaneItem({
       title: "Preview",
       filePath: path.join(os.tmpdir(), "preview.md"),
@@ -823,7 +809,7 @@ describe("breadcrumbs", () => {
       pane.activateItem(item);
 
       assert.equal(view.element.hidden, false);
-      assert.ok(view.element.querySelectorAll(".breadcrumbs-crumb").length === 0);
+      assert.equal(view.element.querySelectorAll(".breadcrumbs-crumb").length, 0);
 
       lumine.config.set("breadcrumbs.filePath", "on", options);
       assert.equal(
@@ -843,7 +829,7 @@ describe("breadcrumbs", () => {
     assert.equal(view.element.hidden, false);
     assert.equal(view.element.querySelectorAll(".breadcrumbs-path").length, 1);
     assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "package.json");
-    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-symbol").length, 0);
   });
 
   it("shows unsaved text editors by default and honors showUnsavedEditors", async () => {
@@ -859,7 +845,7 @@ describe("breadcrumbs", () => {
 
     lumine.config.set("breadcrumbs.showUnsavedEditors", false);
     assert.equal(view.element.hidden, true);
-    assert.ok(view.element.querySelectorAll(".breadcrumbs-crumb").length === 0);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-crumb").length, 0);
 
     lumine.config.set("breadcrumbs.onlyWithPath", false);
     assert.equal(view.element.hidden, true);
@@ -883,7 +869,7 @@ describe("breadcrumbs", () => {
     registry.invalidate(editor);
     await view.symbolRefresh.promise;
     assert.equal(view.symbolTree, null);
-    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-symbol").length, 0);
     assert.equal(view.fileContent.textContent, filePath);
     assert.equal(view.element.hidden, false);
   });
@@ -1062,7 +1048,7 @@ describe("breadcrumbs", () => {
     registry.getFileSymbolTree = async () => [];
     await view.invalidateSymbols();
     assert.deepEqual(view.symbolTree, []);
-    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-symbol").length, 0);
     assert.equal(view.symbolRefresh, null);
   });
 
