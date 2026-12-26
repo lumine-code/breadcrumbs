@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs/promises"),
   os = require("node:os"),
   path = require("node:path");
@@ -10,12 +12,11 @@ describe("Breadcrumbs runtime ownership", () => {
   });
 
   let main, editor, directory, hub, consumers, providers, cleanups;
-  beforeEach(async () => {
-    jasmine.useRealClock();
+  beforeEach(async (t) => {
     for (const method of ["openPath", "openExternal", "openApplication", "showItemInFolder"])
-      spyOn(lumine.shell, method).and.resolveTo();
-    spyOn(lumine.application, "openWindow").and.resolveTo();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+      t.mock.method(lumine.shell, method, async () => {});
+    t.mock.method(lumine.application, "openWindow", async () => {});
+    globalThis.attachToDOM(lumine.workspace.getElement());
     consumers = [];
     providers = [];
     cleanups = [];
@@ -81,51 +82,59 @@ describe("Breadcrumbs runtime ownership", () => {
       second = provide("symbol.registry", "1.1.0", value);
     await view().refreshSymbols();
     first.dispose();
-    expect(main.registry).toBe(value);
-    expect(view().registry).toBe(value);
-    expect(view().element.querySelector(".breadcrumbs-symbol").textContent).toContain(
-      "Owned symbol",
+    assert.equal(main.registry, value);
+    assert.equal(view().registry, value);
+    assert.ok(
+      view().element.querySelector(".breadcrumbs-symbol").textContent.includes("Owned symbol"),
     );
     second.dispose();
-    expect(main.registry).not.toBe(value);
+    assert.notEqual(main.registry, value);
   });
 
-  it("retargets a local symbol request when the cursor moves", async () => {
+  it("retargets a local symbol request when the cursor moves", async (t) => {
     consume("symbol.registry", "^1.1.0", "consumeSymbolRegistry");
     const value = registry(null);
     const pending = [];
     value.getFileSymbolPath = (_editor, position, { signal }) =>
       new Promise((resolve) => pending.push({ position, signal, resolve }));
-    spyOn(value, "getFileSymbolTree").and.callThrough();
+    t.mock.method(value, "getFileSymbolTree");
     provide("symbol.registry", "1.2.0", value);
     const initial = view().refreshSymbols();
-    expect(pending.length).toBe(1);
+    assert.equal(pending.length, 1);
     editor.setCursorBufferPosition([0, 4]);
     const latest = view().refreshSymbols();
-    expect(pending[0].signal.aborted).toBeTrue();
-    expect(pending[1].position.isEqual([0, 4])).toBeTrue();
+    assert.equal(pending[0].signal.aborted, true);
+    assert.equal(pending[1].position.isEqual([0, 4]), true);
     pending[1].resolve({ path: [{ name: "Current", position: new Point(0, 4) }] });
     await latest;
     pending[0].resolve({ path: [{ name: "Obsolete", position: new Point(0, 0) }] });
     await initial;
-    expect(value.getFileSymbolTree).not.toHaveBeenCalled();
-    expect(view().element.querySelector(".breadcrumbs-symbol").textContent).toBe("Current");
+    assert.equal(value.getFileSymbolTree.mock.callCount(), 0);
+    assert.equal(view().element.querySelector(".breadcrumbs-symbol").textContent, "Current");
   });
 
-  it("keeps a shared tree selector and its real clickable file crumb", async () => {
+  it("keeps a shared tree selector and its real clickable file crumb", async (t) => {
     consume("tree-view.selection", "^1.0.0", "consumeTreeViewSelection");
-    const value = { revealPath: jasmine.createSpy("reveal owned path").and.resolveTo() };
+    const value = { revealPath: t.mock.fn(async () => {}) };
     const first = provide("tree-view.selection", "1.0.0", value),
       second = provide("tree-view.selection", "1.0.0", value);
     first.dispose();
-    expect(main.treeView).toBe(value);
+    assert.equal(main.treeView, value);
     const crumb = view().element.querySelector(".breadcrumbs-path");
-    expect(crumb.tagName).toBe("BUTTON");
+    assert.equal(crumb.tagName, "BUTTON");
     crumb.click();
     await Promise.resolve();
-    expect(value.revealPath).toHaveBeenCalledOnceWith(path.join(directory, "document.txt"), {
-      show: true,
-    });
+    assert.deepEqual(
+      value.revealPath.mock.calls.map((call) => call.arguments),
+      [
+        [
+          path.join(directory, "document.txt"),
+          {
+            show: true,
+          },
+        ],
+      ],
+    );
     second.dispose();
   });
 
@@ -141,7 +150,7 @@ describe("Breadcrumbs runtime ownership", () => {
     const controller = main.ensureController();
     armed = true;
     const pane = lumine.workspace.getActivePane().splitRight();
-    expect(controller.views.has(pane)).toBe(false);
+    assert.equal(controller.views.has(pane), false);
     cleanups.push(() => controller.destroy());
   });
 
@@ -166,19 +175,19 @@ describe("Breadcrumbs runtime ownership", () => {
     } catch (value) {
       error = value;
     }
-    expect(error).toBeUndefined();
-    expect(current.element.isConnected).toBe(false);
+    assert.equal(error, undefined);
+    assert.equal(current.element.isConnected, false);
     cleanups.push(() => pane.destroyItem(item));
   });
 
-  it("retires a lazy controller created while an actual icon allocation disables the package", async () => {
+  it("retires a lazy controller created while an actual icon allocation disables the package", async (t) => {
     await lumine.packages.deactivatePackage("breadcrumbs");
     main = (await lumine.packages.activatePackage("breadcrumbs")).mainModule;
     main.controller?.destroy();
     main.controller = null;
     const apply = lumine.icons.applyTo.bind(lumine.icons);
     let first = true;
-    spyOn(lumine.icons, "applyTo").and.callFake((...args) => {
+    t.mock.method(lumine.icons, "applyTo", (...args) => {
       const resource = apply(...args);
       if (first) {
         first = false;
@@ -188,30 +197,28 @@ describe("Breadcrumbs runtime ownership", () => {
     });
     const controller = main.ensureController();
     cleanups.push(() => controller?.destroy());
-    expect(main.controller).toBeNull();
-    expect(lumine.workspace.getElement().querySelectorAll(".breadcrumbs").length).toBe(0);
+    assert.equal(main.controller, null);
+    assert.ok(lumine.workspace.getElement().querySelectorAll(".breadcrumbs").length === 0);
   });
 
-  it("disposes the request-owned buffer listener when its symbol source is retired", () => {
+  it("disposes the request-owned buffer listener when its symbol source is retired", (t) => {
     const current = view();
     const held = new Promise(() => {});
     const value = registry(null);
     value.getFileSymbolTree = () => held;
     const subscribe = editor.getBuffer().onDidChangeText.bind(editor.getBuffer());
     const disposals = [];
-    spyOn(editor.getBuffer(), "onDidChangeText").and.callFake((...args) => {
+    t.mock.method(editor.getBuffer(), "onDidChangeText", (...args) => {
       const subscription = subscribe(...args);
-      const dispose = jasmine
-        .createSpy("dispose request listener")
-        .and.callFake(() => subscription.dispose());
+      const dispose = t.mock.fn(() => subscription.dispose());
       disposals.push(dispose);
       cleanups.push(() => subscription.dispose());
       return new Disposable(dispose);
     });
     current.setRegistry(value);
-    expect(disposals.length).toBe(1);
+    assert.equal(disposals.length, 1);
     current.destroy();
-    expect(disposals[0]).toHaveBeenCalledTimes(1);
+    assert.equal(disposals[0].mock.callCount(), 1);
   });
 
   it("renders the innermost crumb from a valid deeply nested symbol tree", async () => {
@@ -236,18 +243,18 @@ describe("Breadcrumbs runtime ownership", () => {
     const current = view();
     current.setRegistry(registry(tree));
     await current.refreshSymbols();
-    expect(current.element.querySelector(".breadcrumbs-symbol").textContent).toContain(
-      "Nested 5999",
+    assert.ok(
+      current.element.querySelector(".breadcrumbs-symbol").textContent.includes("Nested 5999"),
     );
   });
 
-  it("follows the newest surviving A-B-A registry and tree selector edges", async () => {
+  it("follows the newest surviving A-B-A registry and tree selector edges", async (t) => {
     consume("symbol.registry", "^1.1.0", "consumeSymbolRegistry");
     consume("tree-view.selection", "^1.0.0", "consumeTreeViewSelection");
     const symbolA = registry(),
       symbolB = registry([]);
-    const treeA = { revealPath: jasmine.createSpy("tree A") };
-    const treeB = { revealPath: jasmine.createSpy("tree B") };
+    const treeA = { revealPath: t.mock.fn() };
+    const treeB = { revealPath: t.mock.fn() };
     const first = [
       provide("symbol.registry", "1.1.0", symbolA),
       provide("tree-view.selection", "1.0.0", treeA),
@@ -261,17 +268,17 @@ describe("Breadcrumbs runtime ownership", () => {
       provide("tree-view.selection", "1.0.0", treeA),
     ];
     await view().refreshSymbols();
-    expect(main.registry).toBe(symbolA);
-    expect(main.treeView).toBe(treeA);
+    assert.equal(main.registry, symbolA);
+    assert.equal(main.treeView, treeA);
     last.forEach((edge) => edge.dispose());
-    expect(main.registry).toBe(symbolB);
-    expect(main.treeView).toBe(treeB);
+    assert.equal(main.registry, symbolB);
+    assert.equal(main.treeView, treeB);
     middle.forEach((edge) => edge.dispose());
-    expect(main.registry).toBe(symbolA);
-    expect(main.treeView).toBe(treeA);
+    assert.equal(main.registry, symbolA);
+    assert.equal(main.treeView, treeA);
     first.forEach((edge) => edge.dispose());
-    expect(main.registry).toBeNull();
-    expect(main.treeView).toBeNull();
+    assert.equal(main.registry, null);
+    assert.equal(main.treeView, null);
   });
 
   it("does not let an old service lease withdraw a newly activated identical payload", async () => {
@@ -284,9 +291,9 @@ describe("Breadcrumbs runtime ownership", () => {
     cleanups.push(() => currentLease.dispose());
     await main.ensureController().views.get(lumine.workspace.paneForItem(editor)).refreshSymbols();
     oldLease.dispose();
-    expect(main.registry).toBe(value);
-    expect(view().element.querySelector(".breadcrumbs-symbol").textContent).toContain(
-      "Owned symbol",
+    assert.equal(main.registry, value);
+    assert.ok(
+      view().element.querySelector(".breadcrumbs-symbol").textContent.includes("Owned symbol"),
     );
   });
 
@@ -305,14 +312,14 @@ describe("Breadcrumbs runtime ownership", () => {
     await current.refreshSymbols();
     complete([{ name: "Obsolete", position: new Point(0, 0), children: [] }]);
     await pending;
-    expect(current.registry).toBe(second);
-    expect(current.element.querySelector(".breadcrumbs-symbol").textContent).toContain(
-      "Owned symbol",
+    assert.equal(current.registry, second);
+    assert.ok(
+      current.element.querySelector(".breadcrumbs-symbol").textContent.includes("Owned symbol"),
     );
-    expect(current.symbolRefresh).toBeNull();
+    assert.equal(current.symbolRefresh, null);
   });
 
-  it("silences an obsolete symbol error without logging or reviving a destroyed view", async () => {
+  it("silences an obsolete symbol error without logging or reviving a destroyed view", async (t) => {
     let reject;
     const value = registry(null);
     value.getFileSymbolTree = () =>
@@ -323,10 +330,10 @@ describe("Breadcrumbs runtime ownership", () => {
     current.setRegistry(value);
     const pending = current.refreshSymbols();
     current.destroy();
-    spyOn(console, "error");
+    t.mock.method(console, "error", () => {});
     reject(new Error("Owned late error"));
     await pending;
-    expect(console.error).not.toHaveBeenCalled();
-    expect(current.element.isConnected).toBe(false);
+    assert.equal(console.error.mock.callCount(), 0);
+    assert.equal(current.element.isConnected, false);
   });
 });

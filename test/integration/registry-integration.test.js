@@ -1,7 +1,9 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
 const packagePath = (name) => {
-  const sibling = path.resolve(__dirname, "..", "..", name);
+  const sibling = path.resolve(__dirname, "../..", "..", name);
   return fs.existsSync(sibling) ? sibling : name;
 };
 
@@ -13,14 +15,14 @@ describe("breadcrumbs real symbol registry integration", () => {
   beforeEach(async () => {
     const textGrammarPackage = await lumine.packages.activatePackage("language-text");
     await textGrammarPackage.resourceLoadPromise;
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+
+    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
     for (const name of ["language-javascript", "symbol", "symbol-tree-sitter"]) {
       await lumine.packages.activatePackage(packagePath(name));
     }
-    const pack = await lumine.packages.activatePackage(path.resolve(__dirname, ".."));
+    const pack = await lumine.packages.activatePackage(path.resolve(__dirname, "../.."));
     registry = lumine.packages.getActivePackage("symbol").mainModule.provideSymbolRegistry();
-    editor = await lumine.workspace.open(path.resolve(__dirname, "..", "package.json"));
+    editor = await lumine.workspace.open(path.resolve(__dirname, "../..", "package.json"));
     editor.setGrammar(lumine.grammars.grammarForScopeName("source.js"));
     editor.setText("class Outer {\n  inner() {\n    return 1;\n  }\n}\nfunction after() {}\n");
     await editor.whenGrammarSettled();
@@ -59,13 +61,13 @@ describe("breadcrumbs real symbol registry integration", () => {
       (element) => element.textContent === "inner",
     );
     inner.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(editor.getCursorBufferPosition().isEqual([1, 2])).toBe(true);
+    assert.equal(editor.getCursorBufferPosition().isEqual([1, 2]), true);
     await lumine.packages.deactivatePackage("symbol-tree-sitter");
     await waitForFrames(() => names().length === 0, {
       description: "symbols from the withdrawn provider to disappear",
     });
-    expect(view.element.querySelector(".breadcrumbs-path")).not.toBeNull();
-    expect(view.element.hidden).toBe(false);
+    assert.notEqual(view.element.querySelector(".breadcrumbs-path"), null);
+    assert.equal(view.element.hidden, false);
     await lumine.packages.activatePackage(packagePath("symbol-tree-sitter"));
     await registry.getFileSymbolTree(editor);
     editor.setCursorBufferPosition([2, 6]);
@@ -82,43 +84,45 @@ describe("breadcrumbs real symbol registry integration", () => {
     await waitForFrames(() => names().includes("updated"), {
       description: "unsaved symbols to replace the previous names",
     });
-    expect(names()).not.toContain("inner");
+    assert.ok(!names().includes("inner"));
     await lumine.packages.activatePackage(packagePath("language-text"));
     editor.setGrammar(lumine.grammars.grammarForScopeName("text.plain"));
     await editor.whenGrammarSettled();
-    expect(await registry.getFileSymbolTree(editor)).toEqual([]);
-    expect(registry.getDocumentSourceState(editor).status).toBe("ready");
-    expect(registry.getDocumentSourceState(editor).source.id).toBe("symbol-tree-sitter");
+    assert.deepEqual(await registry.getFileSymbolTree(editor), []);
+    assert.equal(registry.getDocumentSourceState(editor).status, "ready");
+    assert.equal(registry.getDocumentSourceState(editor).source.id, "symbol-tree-sitter");
     await waitForFrames(() => names().length === 0, {
       description: "a grammar without tags to clear the previous symbols",
     });
-    expect(view.element.querySelector(".breadcrumbs-path")).not.toBeNull();
-    expect(view.element.hidden).toBe(false);
+    assert.notEqual(view.element.querySelector(".breadcrumbs-path"), null);
+    assert.equal(view.element.hidden, false);
   });
 
-  it("uses tracked coordinates in the prepared index while a replacement is pending", async () => {
+  it("uses tracked coordinates in the prepared index while a replacement is pending", async (t) => {
     const previousTree = view.symbolTree;
     const completions = [];
     const runtime = lumine.packages.getActivePackage("symbol").mainModule.registry;
     const pathLookup = typeof runtime.getFileSymbolPath === "function";
-    spyOn(runtime, pathLookup ? "getFileSymbolPath" : "getFileSymbolTree").and.callFake(
+    t.mock.method(
+      runtime,
+      pathLookup ? "getFileSymbolPath" : "getFileSymbolTree",
       () => new Promise((resolve) => completions.push(resolve)),
     );
     editor.setCursorBufferPosition([0, 0]);
     editor.insertText("\n");
     editor.setCursorBufferPosition([3, 6]);
-    expect(names()).toContain("inner");
+    assert.ok(names().includes("inner"));
     const pending = view.invalidateSymbols();
     const inner = Array.from(view.symbolContent.querySelectorAll("button")).find(
       (button) => button.textContent === "inner",
     );
     inner.click();
-    expect(editor.getCursorBufferPosition().isEqual([2, 2])).toBe(true);
+    assert.equal(editor.getCursorBufferPosition().isEqual([2, 2]), true);
     const latest = view.refreshSymbols();
     for (const complete of completions)
       complete(pathLookup ? { tree: previousTree } : previousTree);
     await pending;
     await latest;
-    expect(names()).toContain("inner");
+    assert.ok(names().includes("inner"));
   });
 });

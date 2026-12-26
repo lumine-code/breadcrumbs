@@ -1,5 +1,7 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { Point, Range } = require("lumine");
-const SymbolPath = require("../lib/symbol-path");
+const SymbolPath = require("../../lib/symbol-path");
 
 const symbol = (name, start, end, children = []) => ({
   name,
@@ -20,17 +22,17 @@ describe("breadcrumbs symbol path", () => {
     ];
 
     await SymbolPath.prepare(tree);
-    expect(SymbolPath.forPosition(tree, new Point(5, 0)).map(({ name }) => name)).toEqual([
-      "Outer",
-      "middle",
-      "inner",
-    ]);
-    expect(SymbolPath.forPosition(tree, new Point(15, 0)).map(({ name }) => name)).toEqual([
-      "Outer",
-    ]);
+    assert.deepEqual(
+      SymbolPath.forPosition(tree, new Point(5, 0)).map(({ name }) => name),
+      ["Outer", "middle", "inner"],
+    );
+    assert.deepEqual(
+      SymbolPath.forPosition(tree, new Point(15, 0)).map(({ name }) => name),
+      ["Outer"],
+    );
     const delayed = [symbol("Later", [2, 0], [4, 0])];
     await SymbolPath.prepare(delayed);
-    expect(SymbolPath.forPosition(delayed, new Point(0, 0))).toEqual([]);
+    assert.deepEqual(SymbolPath.forPosition(delayed, new Point(0, 0)), []);
   });
 
   it("falls back to the nearest preceding point symbol", async () => {
@@ -43,22 +45,29 @@ describe("breadcrumbs symbol path", () => {
     const tree = [point("first", 1, [point("child", 3)]), point("second", 8)];
     await SymbolPath.prepare(tree);
 
-    expect(SymbolPath.forPosition(tree, new Point(5, 0)).map(({ name }) => name)).toEqual([
-      "first",
-      "child",
-    ]);
-    expect(SymbolPath.forPosition(tree, new Point(9, 0)).map(({ name }) => name)).toEqual([
-      "second",
-    ]);
-    expect(SymbolPath.forPosition(tree, new Point(0, 0))).toEqual([]);
+    assert.deepEqual(
+      SymbolPath.forPosition(tree, new Point(5, 0)).map(({ name }) => name),
+      ["first", "child"],
+    );
+    assert.deepEqual(
+      SymbolPath.forPosition(tree, new Point(9, 0)).map(({ name }) => name),
+      ["second"],
+    );
+    assert.deepEqual(SymbolPath.forPosition(tree, new Point(0, 0)), []);
   });
 
   it("keeps a completed range current until the next symbol begins", async () => {
     const tree = [symbol("doc", [2, 0], [2, 3]), symbol("next", [8, 0], [8, 4])];
     await SymbolPath.prepare(tree);
-    expect(SymbolPath.forPosition(tree, new Point(0, 0))).toEqual([]);
-    expect(SymbolPath.forPosition(tree, new Point(5, 0)).map(({ name }) => name)).toEqual(["doc"]);
-    expect(SymbolPath.forPosition(tree, new Point(9, 0)).map(({ name }) => name)).toEqual(["next"]);
+    assert.deepEqual(SymbolPath.forPosition(tree, new Point(0, 0)), []);
+    assert.deepEqual(
+      SymbolPath.forPosition(tree, new Point(5, 0)).map(({ name }) => name),
+      ["doc"],
+    );
+    assert.deepEqual(
+      SymbolPath.forPosition(tree, new Point(9, 0)).map(({ name }) => name),
+      ["next"],
+    );
   });
 
   it("checks a deeply nested containing hierarchy only once per level", async () => {
@@ -82,8 +91,8 @@ describe("breadcrumbs symbol path", () => {
     }
 
     await SymbolPath.prepare(children);
-    expect(SymbolPath.forPosition(children, new Point(999, 0)).length).toBe(1000);
-    expect(rangeChecks).toBe(1000);
+    assert.equal(SymbolPath.forPosition(children, new Point(999, 0)).length, 1000);
+    assert.equal(rangeChecks, 1000);
   });
 
   it("reuses full and last paths for the same active symbol", async () => {
@@ -91,8 +100,9 @@ describe("breadcrumbs symbol path", () => {
     const position = new Point(4, 0);
     await SymbolPath.prepare(tree);
 
-    expect(SymbolPath.forPosition(tree, position)).toBe(SymbolPath.forPosition(tree, position));
-    expect(SymbolPath.lastForPosition(tree, position)).toBe(
+    assert.equal(SymbolPath.forPosition(tree, position), SymbolPath.forPosition(tree, position));
+    assert.equal(
+      SymbolPath.lastForPosition(tree, position),
       SymbolPath.lastForPosition(tree, position),
     );
   });
@@ -118,8 +128,8 @@ describe("breadcrumbs symbol path", () => {
       SymbolPath.forPosition(tree, new Point(1024 + (index % 2), 0));
     }
 
-    expect(indexingChecks).toBe(tree.length);
-    expect(rangeChecks).toBe(indexingChecks);
+    assert.equal(indexingChecks, tree.length);
+    assert.equal(rangeChecks, indexingChecks);
   });
 
   it("preserves deepest containment, overlapping sibling order and inclusive boundaries", async () => {
@@ -127,9 +137,9 @@ describe("breadcrumbs symbol path", () => {
     const second = symbol("second", [5, 0], [12, 0]);
     const tree = [symbol("outer", [0, 0], [20, 0], [first, second])];
     await SymbolPath.prepare(tree);
-    expect(SymbolPath.lastForPosition(tree, new Point(6, 0))[0]).toBe(first);
-    expect(SymbolPath.lastForPosition(tree, new Point(8, 0))[0]).toBe(first);
-    expect(SymbolPath.lastForPosition(tree, new Point(9, 0))[0]).toBe(second);
+    assert.equal(SymbolPath.lastForPosition(tree, new Point(6, 0))[0], first);
+    assert.equal(SymbolPath.lastForPosition(tree, new Point(8, 0))[0], first);
+    assert.equal(SymbolPath.lastForPosition(tree, new Point(9, 0))[0], second);
 
     const deeper = symbol("deep", [5, 0], [7, 0]);
     const overlapping = [
@@ -137,11 +147,10 @@ describe("breadcrumbs symbol path", () => {
       symbol("other", [0, 0], [30, 0], [symbol("middle", [2, 0], [15, 0], [deeper])]),
     ];
     await SymbolPath.prepare(overlapping);
-    expect(SymbolPath.forPosition(overlapping, new Point(6, 0)).map(({ name }) => name)).toEqual([
-      "other",
-      "middle",
-      "deep",
-    ]);
+    assert.deepEqual(
+      SymbolPath.forPosition(overlapping, new Point(6, 0)).map(({ name }) => name),
+      ["other", "middle", "deep"],
+    );
   });
 
   it("requires every ancestor to contain the position and skips cycles", async () => {
@@ -151,7 +160,7 @@ describe("breadcrumbs symbol path", () => {
     const containing = symbol("containing", [0, 0], [20, 0]);
     const tree = [parent, containing];
     await SymbolPath.prepare(tree);
-    expect(SymbolPath.forPosition(tree, new Point(6, 0))).toEqual([containing]);
+    assert.deepEqual(SymbolPath.forPosition(tree, new Point(6, 0)), [containing]);
   });
 
   it("uses the last preceding depth-first entry when navigation positions are unsorted", async () => {
@@ -161,8 +170,11 @@ describe("breadcrumbs symbol path", () => {
       symbol("last", [2, 0], [2, 0]),
     ];
     await SymbolPath.prepare(tree);
-    expect(SymbolPath.forPosition(tree, new Point(9, 0)).map(({ name }) => name)).toEqual(["last"]);
-    expect(SymbolPath.forPosition(tree, new Point(1, 0))).toEqual([]);
+    assert.deepEqual(
+      SymbolPath.forPosition(tree, new Point(9, 0)).map(({ name }) => name),
+      ["last"],
+    );
+    assert.deepEqual(SymbolPath.forPosition(tree, new Point(1, 0)), []);
   });
 
   it("follows translated coordinate objects and rejects ranges collapsed by edits", async () => {
@@ -176,10 +188,10 @@ describe("breadcrumbs symbol path", () => {
       node.range.start.row += 10;
       node.range.end.row += 10;
     }
-    expect(SymbolPath.forPosition(tree, new Point(15, 0))).toEqual([parent, child]);
+    assert.deepEqual(SymbolPath.forPosition(tree, new Point(15, 0)), [parent, child]);
     parent.range.start.row = 15;
     parent.range.end.row = 15;
-    expect(SymbolPath.forPosition(tree, new Point(15, 0))).toEqual([other]);
+    assert.deepEqual(SymbolPath.forPosition(tree, new Point(15, 0)), [other]);
   });
 
   it("keeps bounds conservative when deleted ranges follow a later boundary insertion", async () => {
@@ -198,7 +210,7 @@ describe("breadcrumbs symbol path", () => {
     deleted.range.end.row = 2;
     surviving.position.row = 2;
     surviving.range.end.row = 6;
-    expect(SymbolPath.forPosition(tree, new Point(1, 0))).toEqual([surviving]);
+    assert.deepEqual(SymbolPath.forPosition(tree, new Point(1, 0)), [surviving]);
   });
 
   it("bounds preparation, cancels obsolete work and publishes only completed indexes", async () => {
@@ -207,8 +219,8 @@ describe("breadcrumbs symbol path", () => {
     );
     const controller = new AbortController();
     let yields = 0;
-    expect(SymbolPath.forPosition(tree, new Point(4096, 0))).toEqual([]);
-    await expectAsync(
+    assert.deepEqual(SymbolPath.forPosition(tree, new Point(4096, 0)), []);
+    await assert.rejects(
       SymbolPath.prepare(tree, {
         signal: controller.signal,
         yieldTask: async () => {
@@ -216,13 +228,13 @@ describe("breadcrumbs symbol path", () => {
           controller.abort();
         },
       }),
-    ).toBeRejected();
-    expect(yields).toBe(1);
-    expect(SymbolPath.isPrepared(tree)).toBe(false);
+    );
+    assert.equal(yields, 1);
+    assert.equal(SymbolPath.isPrepared(tree), false);
     await SymbolPath.prepare(tree, { yieldTask: async () => yields++ });
-    expect(yields).toBeGreaterThan(10);
-    expect(SymbolPath.isPrepared(tree)).toBe(true);
-    expect(SymbolPath.lastForPosition(tree, new Point(4096, 0))[0]).toBe(tree[4096]);
+    assert.ok(yields > 10);
+    assert.equal(SymbolPath.isPrepared(tree), true);
+    assert.equal(SymbolPath.lastForPosition(tree, new Point(4096, 0))[0], tree[4096]);
   });
 
   it("prunes large ranged trees and equal-depth overlaps instead of walking every symbol", async () => {
@@ -237,13 +249,13 @@ describe("breadcrumbs symbol path", () => {
       return node;
     });
     await SymbolPath.prepare(tree);
-    expect(SymbolPath.lastForPosition(tree, new Point(4096, 0))[0]).toBe(tree[4096]);
-    expect(checks).toBe(1);
+    assert.equal(SymbolPath.lastForPosition(tree, new Point(4096, 0))[0], tree[4096]);
+    assert.equal(checks, 1);
     for (const node of tree) {
       node.range.start.row = 0;
       node.range.end.row = 10000;
     }
-    expect(SymbolPath.lastForPosition(tree, new Point(4096, 0))[0]).toBe(tree[0]);
-    expect(checks).toBe(2);
+    assert.equal(SymbolPath.lastForPosition(tree, new Point(4096, 0))[0], tree[0]);
+    assert.equal(checks, 2);
   });
 });

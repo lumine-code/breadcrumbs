@@ -1,30 +1,13 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { isDeepStrictEqual } = require("node:util");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { Emitter, Icon, Point, Range } = require("lumine");
-const PathSegments = require("../lib/path-segments");
+const PathSegments = require("../../lib/path-segments");
 
 let paneItemId = 0;
-
-function installClock() {
-  const methods = ["setTimeout", "clearTimeout", "setInterval", "clearInterval"];
-  const timerSpies = methods.map((method) => [method, window[method]]);
-  for (const [method, spy] of timerSpies) window[method] = spy.and?.originalFn ?? spy;
-  const clock = jasmine.clock();
-  try {
-    clock.install();
-  } catch (error) {
-    for (const [method, spy] of timerSpies) window[method] = spy;
-    throw error;
-  }
-  return {
-    tick: (delay) => clock.tick(delay),
-    uninstall() {
-      clock.uninstall();
-      for (const [method, spy] of timerSpies) window[method] = spy;
-    },
-  };
-}
 
 function makePaneItem(options = {}) {
   const emitter = new Emitter();
@@ -106,6 +89,11 @@ function makeRegistry() {
 }
 
 describe("breadcrumbs", () => {
+  let timers;
+  beforeEach((t) => {
+    timers = t.mock.timers;
+  });
+
   // Analysis fixtures use a real grammar; None deliberately disables this package.
   beforeEach(async () => {
     await lumine.packages.activatePackage("language-text");
@@ -125,8 +113,7 @@ describe("breadcrumbs", () => {
     paneItems;
 
   beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
     paneItems = [];
     projectPaths = lumine.project.getPaths();
     lumine.config.set("breadcrumbs.enabled", true);
@@ -139,7 +126,7 @@ describe("breadcrumbs", () => {
     lumine.config.set("editor.scrollZone", [0, 50]);
     pack = await lumine.packages.activatePackage("breadcrumbs");
     main = pack.mainModule;
-    defaultFile = path.resolve(__dirname, "..", "package.json");
+    defaultFile = path.resolve(__dirname, "../..", "package.json");
     lumine.project.setPaths([path.dirname(defaultFile)]);
     editor = await lumine.workspace.open(defaultFile);
     editor.setText(Array(10).fill("// line").join("\n"));
@@ -174,41 +161,47 @@ describe("breadcrumbs", () => {
 
   it("places one bar before the item views in every center pane", () => {
     const paneElement = pane.getElement();
-    expect(view.element.nextElementSibling).toBe(paneElement.querySelector(":scope > .item-views"));
+    assert.equal(
+      view.element.nextElementSibling,
+      paneElement.querySelector(":scope > .item-views"),
+    );
 
     const secondEditor = lumine.workspace.buildTextEditor();
     const secondPane = pane.splitRight({ items: [secondEditor] });
-    expect(main.controller.views.has(secondPane)).toBe(true);
-    expect(secondPane.getElement().querySelector(":scope > .breadcrumbs")).not.toBeNull();
+    assert.equal(main.controller.views.has(secondPane), true);
+    assert.notEqual(secondPane.getElement().querySelector(":scope > .breadcrumbs"), null);
   });
 
   it("does not attach a bar to an empty pane", () => {
     const emptyPane = pane.splitRight();
-    expect(main.controller.views.has(emptyPane)).toBe(true);
-    expect(emptyPane.getElement().querySelector(":scope > .breadcrumbs")).toBeNull();
+    assert.equal(main.controller.views.has(emptyPane), true);
+    assert.equal(emptyPane.getElement().querySelector(":scope > .breadcrumbs"), null);
   });
 
-  it("moves an outstanding scroll back to the main window with its pane", async () => {
+  it("moves an outstanding scroll back to the main window with its pane", async (t) => {
     const workspace = lumine.workspace;
     const extra = await workspace.detachPane(pane);
     try {
       view.scrollFrame.cancel();
       const callbacks = [];
-      spyOn(extra.getDOMWindow(), "requestAnimationFrame").and.callFake((callback) =>
+      t.mock.method(extra.getDOMWindow(), "requestAnimationFrame", (callback) =>
         callbacks.push(callback),
       );
-      const cancel = spyOn(extra.getDOMWindow(), "cancelAnimationFrame");
-      const schedule = spyOn(view.scrollFrame, "schedule").and.callThrough();
+      const cancel = t.mock.method(extra.getDOMWindow(), "cancelAnimationFrame", () => {});
+      const schedule = t.mock.method(view.scrollFrame, "schedule");
       view.scheduleScrollToEnd();
       view.scheduleScrollToEnd();
-      expect(callbacks.length).toBe(1);
+      assert.equal(callbacks.length, 1);
       await workspace.attachWindow(extra);
-      expect(cancel).toHaveBeenCalledWith(1);
-      expect(schedule.calls.mostRecent().args[0]).toBe(workspace.getMainWindow().getDOMWindow());
+      assert.ok(cancel.mock.calls.some((call) => isDeepStrictEqual(call.arguments, [1])));
+      assert.equal(
+        schedule.mock.calls.at(-1).arguments[0],
+        workspace.getMainWindow().getDOMWindow(),
+      );
 
-      const width = spyOnProperty(view.element, "scrollWidth", "get").and.callThrough();
+      const width = t.mock.getter(view.element, "scrollWidth");
       callbacks[0](1);
-      expect(width).not.toHaveBeenCalled();
+      assert.equal(width.mock.callCount(), 0);
     } finally {
       await workspace.discardEditorWindows();
     }
@@ -216,40 +209,40 @@ describe("breadcrumbs", () => {
 
   it("detaches the bar after the last pane item is closed", async () => {
     await pane.destroyItem(editor);
-    expect(view.item).toBeNull();
-    expect(view.editor).toBeNull();
-    expect(pane.getElement().querySelector(":scope > .breadcrumbs")).toBeNull();
+    assert.equal(view.item, null);
+    assert.equal(view.editor, null);
+    assert.equal(pane.getElement().querySelector(":scope > .breadcrumbs"), null);
   });
 
-  it("hides a pathless non-editor by default and honors onlyWithPath", () => {
+  it("hides a pathless non-editor by default and honors onlyWithPath", (t) => {
     const item = makePaneItem({ title: "Settings", iconName: "gear" });
     paneItems.push(item);
     pane.addItem(item);
     pane.activateItem(item);
 
     const registry = makeRegistry();
-    spyOn(registry, "getFileSymbolTree").and.callThrough();
+    t.mock.method(registry, "getFileSymbolTree");
     registryDisposable = main.consumeSymbolRegistry(registry);
 
-    expect(view.item).toBe(item);
-    expect(view.editor).toBeNull();
-    expect(view.element.hidden).toBe(true);
-    expect(view.element.querySelector(".breadcrumbs-path")).toBeNull();
-    expect(registry.getFileSymbolTree).not.toHaveBeenCalled();
+    assert.equal(view.item, item);
+    assert.equal(view.editor, null);
+    assert.equal(view.element.hidden, true);
+    assert.equal(view.element.querySelector(".breadcrumbs-path"), null);
+    assert.equal(registry.getFileSymbolTree.mock.callCount(), 0);
 
     lumine.config.set("breadcrumbs.onlyWithPath", false);
-    expect(view.element.hidden).toBe(false);
-    expect(view.element.querySelector(".breadcrumbs-path").textContent).toBe("Settings");
-    expect(view.element.querySelector(".breadcrumbs-icon").classList).toContain("icon-gear");
+    assert.equal(view.element.hidden, false);
+    assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "Settings");
+    assert.ok(view.element.querySelector(".breadcrumbs-icon").classList.contains("icon-gear"));
 
     item.setTitle("Preferences");
     item.setIconName("info");
-    expect(view.element.querySelector(".breadcrumbs-path").textContent).toBe("Preferences");
-    expect(view.element.querySelector(".breadcrumbs-icon").classList).toContain("icon-info");
+    assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "Preferences");
+    assert.ok(view.element.querySelector(".breadcrumbs-icon").classList.contains("icon-info"));
 
     lumine.config.set("breadcrumbs.onlyWithPath", true);
-    expect(view.element.hidden).toBe(true);
-    expect(view.element.querySelector(".breadcrumbs-path")).toBeNull();
+    assert.equal(view.element.hidden, true);
+    assert.equal(view.element.querySelector(".breadcrumbs-path"), null);
   });
 
   it("switches between non-editor pane items and drops stale subscriptions", () => {
@@ -263,14 +256,16 @@ describe("breadcrumbs", () => {
     pane.addItem(second);
 
     pane.activateItem(first);
-    expect(view.element.querySelector(".breadcrumbs-path:last-child").textContent).toBe(
+    assert.equal(
+      view.element.querySelector(".breadcrumbs-path:last-child").textContent,
       "first.txt",
     );
     pane.activateItem(second);
     first.setPath(path.join(os.tmpdir(), "stale.txt"));
 
-    expect(view.item).toBe(second);
-    expect(view.element.querySelector(".breadcrumbs-path:last-child").textContent).toBe(
+    assert.equal(view.item, second);
+    assert.equal(
+      view.element.querySelector(".breadcrumbs-path:last-child").textContent,
       "second.txt",
     );
   });
@@ -281,20 +276,21 @@ describe("breadcrumbs", () => {
     pane.addItem(item);
     pane.activateItem(item);
 
-    expect(view.element.hidden).toBe(true);
+    assert.equal(view.element.hidden, true);
 
     item.setPath(path.join(os.tmpdir(), "preview.md"));
-    expect(view.element.hidden).toBe(false);
-    expect(view.element.querySelector(".breadcrumbs-path:last-child").textContent).toBe(
+    assert.equal(view.element.hidden, false);
+    assert.equal(
+      view.element.querySelector(".breadcrumbs-path:last-child").textContent,
       "preview.md",
     );
 
     item.setPath(null);
-    expect(view.element.hidden).toBe(true);
-    expect(view.element.querySelector(".breadcrumbs-path")).toBeNull();
+    assert.equal(view.element.hidden, true);
+    assert.equal(view.element.querySelector(".breadcrumbs-path"), null);
   });
 
-  it("shows and reveals the path of a file-backed non-editor item", () => {
+  it("shows and reveals the path of a file-backed non-editor item", (t) => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadcrumbs-"));
     const source = path.join(tempRoot, "src");
     fs.mkdirSync(source);
@@ -309,26 +305,38 @@ describe("breadcrumbs", () => {
     pane.activateItem(item);
 
     const treeView = {
-      revealPath: jasmine.createSpy("revealPath").and.returnValue(Promise.resolve()),
+      revealPath: t.mock.fn(
+        ((value) => () => {
+          return value;
+        })(Promise.resolve()),
+      ),
     };
     treeDisposable = main.consumeTreeViewSelection(treeView);
 
     const paths = view.element.querySelectorAll("button.breadcrumbs-path");
-    expect(Array.from(paths, (element) => element.textContent)).toEqual(["src", "sample.md"]);
+    assert.deepEqual(
+      Array.from(paths, (element) => element.textContent),
+      ["src", "sample.md"],
+    );
     paths[0].click();
-    expect(treeView.revealPath).toHaveBeenCalledWith(source, { show: true });
+    assert.ok(
+      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+        treeView.revealPath.mock.calls,
+        [source, { show: true }],
+      ),
+    );
 
     item.setPath(path.join(source, "renamed.md"));
-    expect(view.element.querySelectorAll(".breadcrumbs-path")[1].textContent).toBe("renamed.md");
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-path")[1].textContent, "renamed.md");
   });
 
   it("keeps an empty bar for an active item with every crumb disabled", () => {
     lumine.config.set("breadcrumbs.filePath", "off");
     lumine.config.set("breadcrumbs.symbolPath", "off");
 
-    expect(view.element.parentElement).toBe(pane.getElement());
-    expect(view.element.hidden).toBe(false);
-    expect(view.element.querySelectorAll(".breadcrumbs-crumb").length).toBe(0);
+    assert.equal(view.element.parentElement, pane.getElement());
+    assert.equal(view.element.hidden, false);
+    assert.ok(view.element.querySelectorAll(".breadcrumbs-crumb").length === 0);
   });
 
   it("shows the containing symbol path and jumps to a clicked symbol", async () => {
@@ -340,21 +348,24 @@ describe("breadcrumbs", () => {
       description: "the nested symbol path to render",
     });
     const symbols = view.element.querySelectorAll(".breadcrumbs-symbol");
-    expect(Array.from(symbols, (element) => element.textContent)).toEqual(["Outer", "inner"]);
-    expect(symbols[0].querySelector(".breadcrumbs-icon").classList).toContain("icon-puzzle");
-    expect(symbols[1].querySelector(".breadcrumbs-icon").classList).toContain("icon-code");
-    expect(view.element.querySelector("[title], [data-original-title]")).toBeNull();
-    expect(lumine.tooltips.findTooltips(symbols[0])).toEqual([]);
+    assert.deepEqual(
+      Array.from(symbols, (element) => element.textContent),
+      ["Outer", "inner"],
+    );
+    assert.ok(symbols[0].querySelector(".breadcrumbs-icon").classList.contains("icon-puzzle"));
+    assert.ok(symbols[1].querySelector(".breadcrumbs-icon").classList.contains("icon-code"));
+    assert.equal(view.element.querySelector("[title], [data-original-title]"), null);
+    assert.deepEqual(lumine.tooltips.findTooltips(symbols[0]), []);
 
     lumine.config.set("editor.scrollZone", [25]);
     const scrollRequests = [];
     const subscription = editor.onDidRequestAutoscroll((request) => scrollRequests.push(request));
     symbols[0].click();
     subscription.dispose();
-    expect(editor.getCursorBufferPosition().isEqual([0, 0])).toBe(true);
-    expect(scrollRequests.length).toBe(1);
-    expect(scrollRequests[0].options.mode).toEqual([25, 25]);
-    expect(lumine.views.getView(editor).contains(document.activeElement)).toBe(true);
+    assert.equal(editor.getCursorBufferPosition().isEqual([0, 0]), true);
+    assert.equal(scrollRequests.length, 1);
+    assert.deepEqual(scrollRequests[0].options.mode, [25, 25]);
+    assert.equal(lumine.views.getView(editor).contains(document.activeElement), true);
   });
 
   it("tracks the preview head using the cached symbol tree and restores the path", async () => {
@@ -365,13 +376,13 @@ describe("breadcrumbs", () => {
     await waitForFrames(() => symbols().length === 2);
     const session = editor.beginColumnSelection([3, 0]);
     session.update([0, 0]);
-    expect(symbols()).toEqual(["Outer"]);
-    expect(editor.getCursorCount()).toBe(1);
+    assert.deepEqual(symbols(), ["Outer"]);
+    assert.equal(editor.getCursorCount(), 1);
     session.cancel();
-    expect(symbols()).toEqual(["Outer", "inner"]);
+    assert.deepEqual(symbols(), ["Outer", "inner"]);
   });
 
-  it("does no DOM, icon, or scroll work while the active symbol is unchanged", async () => {
+  it("does no DOM, icon, or scroll work while the active symbol is unchanged", async (t) => {
     registryDisposable = main.consumeSymbolRegistry(makeRegistry());
     editor.setCursorBufferPosition([3, 0]);
     await waitForFrames(() => view.element.querySelectorAll(".breadcrumbs-symbol").length === 2, {
@@ -382,52 +393,55 @@ describe("breadcrumbs", () => {
     const symbolCrumbs = Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"));
     symbolCrumbs[1].focus();
     const focusedCrumb = document.activeElement;
-    const fileReplacement = spyOn(view.fileContent, "replaceChildren").and.callThrough();
-    const symbolReplacement = spyOn(view.symbolContent, "replaceChildren").and.callThrough();
-    const iconApplication = spyOn(lumine.icons, "applyTo").and.callThrough();
-    const pathCalculation = spyOn(PathSegments, "forItem").and.callThrough();
-    const scrollScheduling = spyOn(view, "scheduleScrollToEnd").and.callThrough();
+    const fileReplacement = t.mock.method(view.fileContent, "replaceChildren");
+    const symbolReplacement = t.mock.method(view.symbolContent, "replaceChildren");
+    const iconApplication = t.mock.method(lumine.icons, "applyTo");
+    const pathCalculation = t.mock.method(PathSegments, "forItem");
+    const scrollScheduling = t.mock.method(view, "scheduleScrollToEnd");
 
     for (let index = 0; index < 1000; index++) {
       editor.setCursorBufferPosition([3 + (index % 2), 0]);
     }
 
-    expect(fileReplacement).not.toHaveBeenCalled();
-    expect(symbolReplacement).not.toHaveBeenCalled();
-    expect(iconApplication).not.toHaveBeenCalled();
-    expect(pathCalculation).not.toHaveBeenCalled();
-    expect(scrollScheduling).not.toHaveBeenCalled();
-    expect(view.element.querySelector(".breadcrumbs-path")).toBe(pathCrumb);
-    expect(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"))).toEqual(symbolCrumbs);
-    expect(document.activeElement).toBe(focusedCrumb);
+    assert.equal(fileReplacement.mock.callCount(), 0);
+    assert.equal(symbolReplacement.mock.callCount(), 0);
+    assert.equal(iconApplication.mock.callCount(), 0);
+    assert.equal(pathCalculation.mock.callCount(), 0);
+    assert.equal(scrollScheduling.mock.callCount(), 0);
+    assert.equal(view.element.querySelector(".breadcrumbs-path"), pathCrumb);
+    assert.deepEqual(
+      Array.from(view.element.querySelectorAll(".breadcrumbs-symbol")),
+      symbolCrumbs,
+    );
+    assert.equal(document.activeElement, focusedCrumb);
   });
 
-  it("does not fetch or react to cursors while symbols or breadcrumbs are off", async () => {
+  it("does not fetch or react to cursors while symbols or breadcrumbs are off", async (t) => {
     const registry = makeRegistry();
-    spyOn(registry, "getFileSymbolTree").and.callThrough();
+    t.mock.method(registry, "getFileSymbolTree");
     lumine.config.set("breadcrumbs.symbolPath", "off");
     registryDisposable = main.consumeSymbolRegistry(registry);
     await Promise.resolve();
 
-    const render = spyOn(view, "render").and.callThrough();
+    const render = t.mock.method(view, "render");
     editor.setCursorBufferPosition([1, 0]);
     editor.setCursorBufferPosition([2, 0]);
-    expect(registry.getFileSymbolTree).not.toHaveBeenCalled();
-    expect(render).not.toHaveBeenCalled();
+    assert.equal(registry.getFileSymbolTree.mock.callCount(), 0);
+    assert.equal(render.mock.callCount(), 0);
 
     lumine.config.set("breadcrumbs.symbolPath", "on");
     await waitForFrames(() => view.element.querySelector(".breadcrumbs-symbol"), {
       description: "symbols to load after enabling their path",
     });
-    expect(registry.getFileSymbolTree).toHaveBeenCalledTimes(1);
+    assert.equal(registry.getFileSymbolTree.mock.callCount(), 1);
 
     lumine.config.set("breadcrumbs.enabled", false);
-    registry.getFileSymbolTree.calls.reset();
-    render.calls.reset();
+    registry.getFileSymbolTree.mock.resetCalls();
+    render.mock.resetCalls();
     editor.setCursorBufferPosition([3, 0]);
     editor.setCursorBufferPosition([4, 0]);
-    expect(registry.getFileSymbolTree).not.toHaveBeenCalled();
-    expect(render).not.toHaveBeenCalled();
+    assert.equal(registry.getFileSymbolTree.mock.callCount(), 0);
+    assert.equal(render.mock.callCount(), 0);
   });
 
   it("uses and live-updates the shared kind icon registry", async () => {
@@ -494,7 +508,7 @@ describe("breadcrumbs", () => {
     registry.tree = null;
     registryDisposable = main.consumeSymbolRegistry(registry);
     await Promise.resolve();
-    expect(view.element.querySelectorAll(".breadcrumbs-symbol").length).toBe(0);
+    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
 
     editor.setCursorBufferPosition([3, 0]);
     registry.tree = restoredTree;
@@ -502,7 +516,7 @@ describe("breadcrumbs", () => {
     await waitForFrames(() => view.element.querySelector(".breadcrumbs-symbol"), {
       description: "symbols to appear without reopening the restored editor",
     });
-    expect(view.element.querySelector(".breadcrumbs-symbol").textContent).toBe("Outer");
+    assert.equal(view.element.querySelector(".breadcrumbs-symbol").textContent, "Outer");
   });
 
   it("adopts a tree another consumer cached after the initial request", async () => {
@@ -511,7 +525,7 @@ describe("breadcrumbs", () => {
     registry.tree = null;
     registryDisposable = main.consumeSymbolRegistry(registry);
     await Promise.resolve();
-    expect(view.symbolTree).toBeNull();
+    assert.equal(view.symbolTree, null);
 
     // Simulate Outline warming the shared registry without another
     // invalidation after breadcrumbs' transient null result.
@@ -520,7 +534,7 @@ describe("breadcrumbs", () => {
     await waitForFrames(() => view.element.querySelector(".breadcrumbs-symbol"), {
       description: "breadcrumbs to adopt the shared cached tree on cursor movement",
     });
-    expect(view.element.querySelector(".breadcrumbs-symbol").textContent).toBe("Outer");
+    assert.equal(view.element.querySelector(".breadcrumbs-symbol").textContent, "Outer");
   });
 
   it("retries a transient null symbol request when the cursor moves", async () => {
@@ -531,44 +545,44 @@ describe("breadcrumbs", () => {
     registry.getFileSymbolTree = async () => (providerReady ? availableTree : null);
     registryDisposable = main.consumeSymbolRegistry(registry);
     await Promise.resolve();
-    expect(view.symbolTree).toBeNull();
+    assert.equal(view.symbolTree, null);
 
     providerReady = true;
     editor.setCursorBufferPosition([3, 0]);
     await waitForFrames(() => view.element.querySelector(".breadcrumbs-symbol"), {
       description: "cursor movement to retry the transient symbol request",
     });
-    expect(view.element.querySelector(".breadcrumbs-symbol").textContent).toBe("Outer");
+    assert.equal(view.element.querySelector(".breadcrumbs-symbol").textContent, "Outer");
   });
 
-  it("limits cursor retries after repeated null symbol results", async () => {
+  it("limits cursor retries after repeated null symbol results", async (t) => {
     const registry = makeRegistry();
     registry.peekFileSymbolTree = () => null;
-    spyOn(registry, "getFileSymbolTree").and.resolveTo(null);
+    t.mock.method(registry, "getFileSymbolTree", async () => null);
     registryDisposable = main.consumeSymbolRegistry(registry);
     await view.symbolRefresh.promise;
-    expect(registry.getFileSymbolTree).toHaveBeenCalledTimes(1);
+    assert.equal(registry.getFileSymbolTree.mock.callCount(), 1);
 
     editor.setCursorBufferPosition([1, 0]);
     await view.symbolRefresh.promise;
-    expect(registry.getFileSymbolTree).toHaveBeenCalledTimes(2);
+    assert.equal(registry.getFileSymbolTree.mock.callCount(), 2);
 
     for (let row = 2; row < 9; row++) editor.setCursorBufferPosition([row, 0]);
     await Promise.resolve();
-    expect(registry.getFileSymbolTree).toHaveBeenCalledTimes(2);
+    assert.equal(registry.getFileSymbolTree.mock.callCount(), 2);
 
     registry.invalidate(editor);
     await view.symbolRefresh.promise;
-    expect(registry.getFileSymbolTree).toHaveBeenCalledTimes(3);
+    assert.equal(registry.getFileSymbolTree.mock.callCount(), 3);
   });
 
-  it("ignores a symbol response after switching to a non-editor item", async () => {
+  it("ignores a symbol response after switching to a non-editor item", async (t) => {
     const registry = makeRegistry();
     let resolveSymbols;
     registry.peekFileSymbolTree = () => null;
-    registry.getFileSymbolTree = jasmine
-      .createSpy("getFileSymbolTree")
-      .and.callFake(() => new Promise((resolve) => (resolveSymbols = resolve)));
+    registry.getFileSymbolTree = t.mock.fn(
+      () => new Promise((resolve) => (resolveSymbols = resolve)),
+    );
     registryDisposable = main.consumeSymbolRegistry(registry);
     const pending = view.symbolRefresh.promise;
 
@@ -579,11 +593,11 @@ describe("breadcrumbs", () => {
     resolveSymbols(registry.tree);
     await pending;
 
-    expect(view.item).toBe(item);
-    expect(view.editor).toBeNull();
-    expect(view.element.hidden).toBe(true);
-    expect(view.element.querySelector(".breadcrumbs-path")).toBeNull();
-    expect(view.element.querySelectorAll(".breadcrumbs-symbol").length).toBe(0);
+    assert.equal(view.item, item);
+    assert.equal(view.editor, null);
+    assert.equal(view.element.hidden, true);
+    assert.equal(view.element.querySelector(".breadcrumbs-path"), null);
+    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
   });
 
   it("loads symbols after the active editor is closed and another is opened", async () => {
@@ -603,10 +617,10 @@ describe("breadcrumbs", () => {
     await waitForFrames(() => view.element.querySelector(".breadcrumbs-symbol"), {
       description: "the reopened editor symbol to render",
     });
-    expect(view.element.querySelector(".breadcrumbs-symbol").textContent).toBe("Outer");
+    assert.equal(view.element.querySelector(".breadcrumbs-symbol").textContent, "Outer");
   });
 
-  it("reveals project path segments through tree-view.selection", async () => {
+  it("reveals project path segments through tree-view.selection", async (t) => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadcrumbs-"));
     const source = path.join(tempRoot, "src");
     fs.mkdirSync(source);
@@ -615,18 +629,30 @@ describe("breadcrumbs", () => {
     await editor.saveAs(filePath);
 
     const treeView = {
-      revealPath: jasmine.createSpy("revealPath").and.returnValue(Promise.resolve()),
+      revealPath: t.mock.fn(
+        ((value) => () => {
+          return value;
+        })(Promise.resolve()),
+      ),
     };
     treeDisposable = main.consumeTreeViewSelection(treeView);
     view.render();
     const paths = view.element.querySelectorAll("button.breadcrumbs-path");
-    expect(Array.from(paths, (element) => element.textContent)).toEqual(["src", "sample.js"]);
-    expect(paths[0].hasAttribute("title")).toBe(false);
-    expect(paths[0].hasAttribute("data-original-title")).toBe(false);
-    expect(lumine.tooltips.findTooltips(paths[0])).toEqual([]);
+    assert.deepEqual(
+      Array.from(paths, (element) => element.textContent),
+      ["src", "sample.js"],
+    );
+    assert.equal(paths[0].hasAttribute("title"), false);
+    assert.equal(paths[0].hasAttribute("data-original-title"), false);
+    assert.deepEqual(lumine.tooltips.findTooltips(paths[0]), []);
 
     paths[0].click();
-    expect(treeView.revealPath).toHaveBeenCalledWith(source, { show: true });
+    assert.ok(
+      ((calls, expected) => calls.some((call) => isDeepStrictEqual(call.arguments, expected)))(
+        treeView.revealPath.mock.calls,
+        [source, { show: true }],
+      ),
+    );
   });
 
   it("keeps the project root for multiple roots or when configured", async () => {
@@ -638,31 +664,33 @@ describe("breadcrumbs", () => {
     await editor.saveAs(path.join(source, "sample.js"));
 
     lumine.project.setPaths([tempRoot, otherRoot]);
-    expect(
+    assert.deepEqual(
       Array.from(view.element.querySelectorAll(".breadcrumbs-path"), (item) => item.textContent),
-    ).toEqual([path.basename(tempRoot), "src", "sample.js"]);
+      [path.basename(tempRoot), "src", "sample.js"],
+    );
 
     lumine.project.setPaths([tempRoot]);
     lumine.config.set("breadcrumbs.hideSingleProjectRoot", false);
-    expect(
+    assert.deepEqual(
       Array.from(view.element.querySelectorAll(".breadcrumbs-path"), (item) => item.textContent),
-    ).toEqual([path.basename(tempRoot), "src", "sample.js"]);
+      [path.basename(tempRoot), "src", "sample.js"],
+    );
   });
 
-  it("receives repository icons from the central path resolver", async () => {
+  it("receives repository icons from the central path resolver", async (t) => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadcrumbs-"));
     const repositoryPath = path.join(tempRoot, "nested-repository");
     fs.mkdirSync(repositoryPath);
     lumine.project.setPaths([tempRoot]);
 
     let repository = null;
-    spyOn(lumine.repositories, "getForPath").and.callFake((filePath) =>
+    t.mock.method(lumine.repositories, "getForPath", (filePath) =>
       filePath === repositoryPath ? repository : null,
     );
     await editor.saveAs(path.join(repositoryPath, "sample.js"));
 
     let repositoryIcon = view.element.querySelector(".breadcrumbs-path .breadcrumbs-icon");
-    expect(repositoryIcon.classList).toContain("icon-file-directory");
+    assert.ok(repositoryIcon.classList.contains("icon-file-directory"));
 
     repository = {
       relativize: (filePath) => (filePath === repositoryPath ? "" : filePath),
@@ -683,8 +711,8 @@ describe("breadcrumbs", () => {
       { description: "the batched repository icon invalidation to repaint" },
     );
     repositoryIcon = view.element.querySelector(".breadcrumbs-path .breadcrumbs-icon");
-    expect(repositoryIcon.classList).toContain("icon-repo");
-    expect(repositoryIcon.classList).not.toContain("icon-file-directory");
+    assert.ok(repositoryIcon.classList.contains("icon-repo"));
+    assert.ok(!repositoryIcon.classList.contains("icon-file-directory"));
   });
 
   it("updates only file crumbs when project roots change", async () => {
@@ -704,13 +732,19 @@ describe("breadcrumbs", () => {
     lumine.project.setPaths([tempRoot]);
 
     const pathCrumbs = Array.from(view.element.querySelectorAll(".breadcrumbs-path"));
-    expect(pathCrumbs.map((item) => item.textContent)).toEqual(["src", "sample.js"]);
-    expect(pathCrumbs[0]).not.toBe(previousPathCrumbs[0]);
-    expect(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"))).toEqual(symbolCrumbs);
+    assert.deepEqual(
+      pathCrumbs.map((item) => item.textContent),
+      ["src", "sample.js"],
+    );
+    assert.notEqual(pathCrumbs[0], previousPathCrumbs[0]);
+    assert.deepEqual(
+      Array.from(view.element.querySelectorAll(".breadcrumbs-symbol")),
+      symbolCrumbs,
+    );
   });
 
-  it("reports synchronous non-Error failures from tree reveal", async () => {
-    spyOn(console, "warn");
+  it("reports synchronous non-Error failures from tree reveal", async (t) => {
+    t.mock.method(console, "warn", () => {});
     treeDisposable = main.consumeTreeViewSelection({
       revealPath() {
         throw "not available";
@@ -718,8 +752,12 @@ describe("breadcrumbs", () => {
     });
 
     await view.revealPath("missing.js");
-    expect(console.warn).toHaveBeenCalledWith(
-      "breadcrumbs: could not reveal missing.js: not available",
+    assert.ok(
+      console.warn.mock.calls.some((call) =>
+        isDeepStrictEqual(call.arguments, [
+          "breadcrumbs: could not reveal missing.js: not available",
+        ]),
+      ),
     );
   });
 
@@ -731,13 +769,13 @@ describe("breadcrumbs", () => {
     await waitForFrames(() => view.element.querySelectorAll(".breadcrumbs-symbol").length === 1, {
       description: "the innermost symbol only to render",
     });
-    expect(view.element.querySelectorAll(".breadcrumbs-path").length).toBe(1);
-    expect(view.element.querySelector(".breadcrumbs-symbol").textContent).toBe("inner");
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-path").length, 1);
+    assert.equal(view.element.querySelector(".breadcrumbs-symbol").textContent, "inner");
 
     lumine.commands.dispatch(lumine.workspace.getElement(), "breadcrumbs:toggle");
-    expect(view.element.hidden).toBe(true);
+    assert.equal(view.element.hidden, true);
     lumine.commands.dispatch(lumine.workspace.getElement(), "breadcrumbs:toggle");
-    expect(view.element.hidden).toBe(false);
+    assert.equal(view.element.hidden, false);
   });
 
   it("honors visibility settings scoped to the editor grammar", async () => {
@@ -758,7 +796,7 @@ describe("breadcrumbs", () => {
           view.element.querySelectorAll(".breadcrumbs-symbol").length === 1,
         { description: "the grammar-scoped path settings to apply" },
       );
-      expect(view.element.querySelector(".breadcrumbs-symbol").textContent).toBe("inner");
+      assert.equal(view.element.querySelector(".breadcrumbs-symbol").textContent, "inner");
 
       lumine.config.set("breadcrumbs.enabled", false, options);
       await waitForFrames(() => view.element.hidden, {
@@ -784,16 +822,17 @@ describe("breadcrumbs", () => {
       pane.addItem(item);
       pane.activateItem(item);
 
-      expect(view.element.hidden).toBe(false);
-      expect(view.element.querySelectorAll(".breadcrumbs-crumb").length).toBe(0);
+      assert.equal(view.element.hidden, false);
+      assert.ok(view.element.querySelectorAll(".breadcrumbs-crumb").length === 0);
 
       lumine.config.set("breadcrumbs.filePath", "on", options);
-      expect(view.element.querySelector(".breadcrumbs-path:last-child").textContent).toBe(
+      assert.equal(
+        view.element.querySelector(".breadcrumbs-path:last-child").textContent,
         "preview.md",
       );
 
       lumine.config.set("breadcrumbs.enabled", false, options);
-      expect(view.element.hidden).toBe(true);
+      assert.equal(view.element.hidden, true);
     } finally {
       lumine.config.unset("breadcrumbs.enabled", options);
       lumine.config.unset("breadcrumbs.filePath", options);
@@ -801,10 +840,10 @@ describe("breadcrumbs", () => {
   });
 
   it("keeps file breadcrumbs when no symbol registry is available", () => {
-    expect(view.element.hidden).toBe(false);
-    expect(view.element.querySelectorAll(".breadcrumbs-path").length).toBe(1);
-    expect(view.element.querySelector(".breadcrumbs-path").textContent).toBe("package.json");
-    expect(view.element.querySelectorAll(".breadcrumbs-symbol").length).toBe(0);
+    assert.equal(view.element.hidden, false);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-path").length, 1);
+    assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "package.json");
+    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
   });
 
   it("shows unsaved text editors by default and honors showUnsavedEditors", async () => {
@@ -814,20 +853,20 @@ describe("breadcrumbs", () => {
     pane = lumine.workspace.getCenter().getActivePane();
     view = main.controller.views.get(pane);
 
-    expect(view.editor).toBe(untitledEditor);
-    expect(view.element.hidden).toBe(false);
-    expect(view.element.querySelector(".breadcrumbs-path").textContent).toBe("untitled");
+    assert.equal(view.editor, untitledEditor);
+    assert.equal(view.element.hidden, false);
+    assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "untitled");
 
     lumine.config.set("breadcrumbs.showUnsavedEditors", false);
-    expect(view.element.hidden).toBe(true);
-    expect(view.element.querySelectorAll(".breadcrumbs-crumb").length).toBe(0);
+    assert.equal(view.element.hidden, true);
+    assert.ok(view.element.querySelectorAll(".breadcrumbs-crumb").length === 0);
 
     lumine.config.set("breadcrumbs.onlyWithPath", false);
-    expect(view.element.hidden).toBe(true);
+    assert.equal(view.element.hidden, true);
 
     lumine.config.set("breadcrumbs.showUnsavedEditors", true);
-    expect(view.element.hidden).toBe(false);
-    expect(view.element.querySelector(".breadcrumbs-path").textContent).toBe("untitled");
+    assert.equal(view.element.hidden, false);
+    assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "untitled");
 
     untitledEditor.destroy();
     editor = savedEditor;
@@ -843,10 +882,10 @@ describe("breadcrumbs", () => {
     registry.tree = null;
     registry.invalidate(editor);
     await view.symbolRefresh.promise;
-    expect(view.symbolTree).toBeNull();
-    expect(view.element.querySelectorAll(".breadcrumbs-symbol").length).toBe(0);
-    expect(view.fileContent.textContent).toBe(filePath);
-    expect(view.element.hidden).toBe(false);
+    assert.equal(view.symbolTree, null);
+    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
+    assert.equal(view.fileContent.textContent, filePath);
+    assert.equal(view.element.hidden, false);
   });
 
   it("ignores a superseded null result after a newer tree arrives", async () => {
@@ -861,11 +900,11 @@ describe("breadcrumbs", () => {
     await current;
     pending[0](null);
     await previous;
-    expect(view.symbolTree).toBe(registry.tree);
-    expect(view.element.querySelector(".breadcrumbs-symbol")).not.toBeNull();
+    assert.equal(view.symbolTree, registry.tree);
+    assert.notEqual(view.element.querySelector(".breadcrumbs-symbol"), null);
   });
 
-  it("keeps symbol crumbs stable and interactive during a quick refresh", async () => {
+  it("keeps symbol crumbs stable and interactive during a quick refresh", async (t) => {
     const registry = makeRegistry();
     registryDisposable = main.consumeSymbolRegistry(registry);
     editor.setCursorBufferPosition([3, 0]);
@@ -879,35 +918,37 @@ describe("breadcrumbs", () => {
         children: [{ ...tree[0].children[0], name: "updated" }],
       },
     ];
-    const symbolReplacement = spyOn(view.symbolContent, "replaceChildren").and.callThrough();
+    const symbolReplacement = t.mock.method(view.symbolContent, "replaceChildren");
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
-    const clock = installClock();
+    const clock = timers;
+    clock.enable({ apis: ["setTimeout"] });
     try {
       const pending = view.invalidateSymbols();
       clock.tick(199);
-      expect(view.symbolTree).toBe(tree);
-      expect(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"))).toEqual(symbols);
-      expect(symbolReplacement).not.toHaveBeenCalled();
+      assert.equal(view.symbolTree, tree);
+      assert.deepEqual(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol")), symbols);
+      assert.equal(symbolReplacement.mock.callCount(), 0);
       symbols[1].click();
-      expect(editor.getCursorBufferPosition().isEqual([2, 2])).toBe(true);
+      assert.equal(editor.getCursorBufferPosition().isEqual([2, 2]), true);
 
       complete(replacement);
       await pending;
-      expect(view.symbolTree).toBe(replacement);
-      expect(symbolReplacement).toHaveBeenCalledTimes(1);
-      expect(
+      assert.equal(view.symbolTree, replacement);
+      assert.equal(symbolReplacement.mock.callCount(), 1);
+      assert.deepEqual(
         Array.from(
           view.element.querySelectorAll(".breadcrumbs-symbol"),
           (item) => item.textContent,
         ),
-      ).toEqual(["Updated", "updated"]);
+        ["Updated", "updated"],
+      );
       clock.tick(1);
-      expect(view.symbolTree).toBe(replacement);
-      expect(symbolReplacement).toHaveBeenCalledTimes(1);
-      expect(view.symbolRefresh).toBeNull();
+      assert.equal(view.symbolTree, replacement);
+      assert.equal(symbolReplacement.mock.callCount(), 1);
+      assert.equal(view.symbolRefresh, null);
     } finally {
-      clock.uninstall();
+      clock.reset();
     }
   });
 
@@ -928,57 +969,58 @@ describe("breadcrumbs", () => {
     const pending = view.invalidateSymbols();
     const request = view.symbolRefresh;
     editor.setCursorBufferPosition([7, 0]);
-    expect(view.symbolContent.textContent).toBe("Second scope");
-    expect(view.symbolRefresh).toBe(request);
+    assert.equal(view.symbolContent.textContent, "Second scope");
+    assert.equal(view.symbolRefresh, request);
     editor.setCursorBufferPosition([3, 0]);
-    expect(
+    assert.deepEqual(
       Array.from(view.symbolContent.querySelectorAll("button"), (item) => item.textContent),
-    ).toEqual(["Outer", "inner"]);
+      ["Outer", "inner"],
+    );
     complete(registry.tree);
     await pending;
   });
 
-  it("reuses unchanged crumbs while updating navigation to the replacement coordinates", async () => {
+  it("reuses unchanged crumbs while updating navigation to the replacement coordinates", async (t) => {
     const registry = makeRegistry();
     registryDisposable = main.consumeSymbolRegistry(registry);
     editor.setCursorBufferPosition([3, 0]);
     await view.symbolRefresh.promise;
     const buttons = Array.from(view.symbolContent.querySelectorAll("button"));
-    const replace = spyOn(view.symbolContent, "replaceChildren").and.callThrough();
+    const replace = t.mock.method(view.symbolContent, "replaceChildren");
     const replacement = makeRegistry().tree;
     replacement[0].position = new Point(1, 0);
     registry.tree = replacement;
     await view.invalidateSymbols();
-    expect(replace).not.toHaveBeenCalled();
-    expect(Array.from(view.symbolContent.querySelectorAll("button"))).toEqual(buttons);
+    assert.equal(replace.mock.callCount(), 0);
+    assert.deepEqual(Array.from(view.symbolContent.querySelectorAll("button")), buttons);
     buttons[0].click();
-    expect(editor.getCursorBufferPosition().isEqual([1, 0])).toBe(true);
+    assert.equal(editor.getCursorBufferPosition().isEqual([1, 0]), true);
   });
 
-  it("cancels index preparation after an edit and ignores its late completion", async () => {
+  it("cancels index preparation after an edit and ignores its late completion", async (t) => {
     const registry = makeRegistry();
     registryDisposable = main.consumeSymbolRegistry(registry);
     editor.setCursorBufferPosition([3, 0]);
     await view.symbolRefresh.promise;
     const previous = view.symbolTree;
     const symbols = Array.from(view.symbolContent.children);
-    const SymbolPath = require("../lib/symbol-path");
+    const SymbolPath = require("../../lib/symbol-path");
     let complete;
     let signal;
-    spyOn(SymbolPath, "prepare").and.callFake((_tree, options) => {
+    t.mock.method(SymbolPath, "prepare", (_tree, options) => {
       signal = options.signal;
       return new Promise((resolve) => (complete = resolve));
     });
     registry.tree = makeRegistry().tree;
     const pending = view.invalidateSymbols();
     await Promise.resolve();
-    expect(signal.aborted).toBe(false);
+    assert.equal(signal.aborted, false);
     editor.insertText("x");
-    expect(signal.aborted).toBe(true);
+    assert.equal(signal.aborted, true);
     complete();
     await pending;
-    expect(view.symbolTree).toBe(previous);
-    expect(Array.from(view.symbolContent.children)).toEqual(symbols);
+    assert.equal(view.symbolTree, previous);
+    assert.deepEqual(Array.from(view.symbolContent.children), symbols);
   });
 
   it("retains interactive symbols throughout a slow replacement request", async () => {
@@ -990,24 +1032,25 @@ describe("breadcrumbs", () => {
     const symbols = Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"));
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
-    const clock = installClock();
+    const clock = timers;
+    clock.enable({ apis: ["setTimeout"] });
     try {
       const pending = view.invalidateSymbols();
       clock.tick(199);
-      expect(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"))).toEqual(symbols);
+      assert.deepEqual(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol")), symbols);
       clock.tick(5000);
-      expect(view.symbolTree).toBe(registry.tree);
-      expect(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"))).toEqual(symbols);
-      expect(view.fileContent.textContent).toBe(filePath);
-      expect(view.element.hidden).toBe(false);
+      assert.equal(view.symbolTree, registry.tree);
+      assert.deepEqual(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol")), symbols);
+      assert.equal(view.fileContent.textContent, filePath);
+      assert.equal(view.element.hidden, false);
 
       complete(registry.tree);
       await pending;
-      expect(view.symbolTree).toBe(registry.tree);
-      expect(view.element.querySelectorAll(".breadcrumbs-symbol").length).toBe(2);
-      expect(view.fileContent.textContent).toBe(filePath);
+      assert.equal(view.symbolTree, registry.tree);
+      assert.equal(view.element.querySelectorAll(".breadcrumbs-symbol").length, 2);
+      assert.equal(view.fileContent.textContent, filePath);
     } finally {
-      clock.uninstall();
+      clock.reset();
     }
   });
 
@@ -1018,9 +1061,9 @@ describe("breadcrumbs", () => {
     await view.symbolRefresh.promise;
     registry.getFileSymbolTree = async () => [];
     await view.invalidateSymbols();
-    expect(view.symbolTree).toEqual([]);
-    expect(view.element.querySelectorAll(".breadcrumbs-symbol").length).toBe(0);
-    expect(view.symbolRefresh).toBeNull();
+    assert.deepEqual(view.symbolTree, []);
+    assert.ok(view.element.querySelectorAll(".breadcrumbs-symbol").length === 0);
+    assert.equal(view.symbolRefresh, null);
   });
 
   it("accepts symbols when only the editor display changed during a request", async () => {
@@ -1038,9 +1081,9 @@ describe("breadcrumbs", () => {
     ]);
     complete(replacement);
     await pending;
-    expect(view.symbolTree).toBe(replacement);
-    expect(view.element.querySelector(".breadcrumbs-symbol").textContent).toBe("Updated");
-    expect(view.symbolRefresh).toBeNull();
+    assert.equal(view.symbolTree, replacement);
+    assert.equal(view.element.querySelector(".breadcrumbs-symbol").textContent, "Updated");
+    assert.equal(view.symbolRefresh, null);
   });
 
   it("keeps the displayed generation until the newest replacement finishes", async () => {
@@ -1051,7 +1094,8 @@ describe("breadcrumbs", () => {
     const tree = view.symbolTree;
     const pending = [];
     registry.getFileSymbolTree = () => new Promise((resolve) => pending.push(resolve));
-    const clock = installClock();
+    const clock = timers;
+    clock.enable({ apis: ["setTimeout"] });
     try {
       const previous = view.invalidateSymbols();
       clock.tick(100);
@@ -1059,17 +1103,17 @@ describe("breadcrumbs", () => {
       clock.tick(100);
       pending[0](null);
       await previous;
-      expect(view.symbolTree).toBe(tree);
-      expect(view.element.querySelector(".breadcrumbs-symbol")).not.toBeNull();
+      assert.equal(view.symbolTree, tree);
+      assert.notEqual(view.element.querySelector(".breadcrumbs-symbol"), null);
       clock.tick(99);
-      expect(view.symbolTree).toBe(tree);
+      assert.equal(view.symbolTree, tree);
       clock.tick(1);
-      expect(view.symbolTree).toBe(tree);
+      assert.equal(view.symbolTree, tree);
       pending[1](tree);
       await current;
-      expect(view.symbolTree).toBe(tree);
+      assert.equal(view.symbolTree, tree);
     } finally {
-      clock.uninstall();
+      clock.reset();
     }
   });
 
@@ -1082,20 +1126,21 @@ describe("breadcrumbs", () => {
     const symbols = Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"));
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
-    const clock = installClock();
+    const clock = timers;
+    clock.enable({ apis: ["setTimeout"] });
     try {
       const pending = view.invalidateSymbols();
       editor.insertText("\n");
       complete([{ ...tree[0], name: "Obsolete" }]);
       await pending;
-      expect(view.symbolTree).toBe(tree);
-      expect(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"))).toEqual(symbols);
+      assert.equal(view.symbolTree, tree);
+      assert.deepEqual(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol")), symbols);
       clock.tick(200);
-      expect(view.symbolTree).toBe(tree);
-      expect(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"))).toEqual(symbols);
-      expect(view.element.querySelector(".breadcrumbs-path")).not.toBeNull();
+      assert.equal(view.symbolTree, tree);
+      assert.deepEqual(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol")), symbols);
+      assert.notEqual(view.element.querySelector(".breadcrumbs-path"), null);
     } finally {
-      clock.uninstall();
+      clock.reset();
     }
   });
 
@@ -1106,18 +1151,19 @@ describe("breadcrumbs", () => {
     await view.symbolRefresh.promise;
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
-    const clock = installClock();
+    const clock = timers;
+    clock.enable({ apis: ["setTimeout"] });
     try {
       const pending = view.invalidateSymbols();
       lumine.config.set("breadcrumbs.symbolPath", "off");
-      expect(view.symbolRefresh).toBeNull();
-      expect(view.element.querySelector(".breadcrumbs-symbol")).toBeNull();
+      assert.equal(view.symbolRefresh, null);
+      assert.equal(view.element.querySelector(".breadcrumbs-symbol"), null);
       complete(registry.tree);
       await pending;
       clock.tick(200);
-      expect(view.element.querySelector(".breadcrumbs-symbol")).toBeNull();
+      assert.equal(view.element.querySelector(".breadcrumbs-symbol"), null);
     } finally {
-      clock.uninstall();
+      clock.reset();
     }
   });
 
@@ -1132,11 +1178,11 @@ describe("breadcrumbs", () => {
     const pending = view.invalidateSymbols();
     const request = view.symbolRefresh;
     lumine.config.set("breadcrumbs.hideSingleProjectRoot", false);
-    expect(view.symbolRefresh).toBe(request);
-    expect(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"))).toEqual(symbols);
+    assert.equal(view.symbolRefresh, request);
+    assert.deepEqual(Array.from(view.element.querySelectorAll(".breadcrumbs-symbol")), symbols);
     complete(registry.tree);
     await pending;
-    expect(view.symbolRefresh).toBeNull();
+    assert.equal(view.symbolRefresh, null);
   });
 
   it("cancels a replacement when switching to a different pane item", async () => {
@@ -1146,22 +1192,23 @@ describe("breadcrumbs", () => {
     await view.symbolRefresh.promise;
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
-    const clock = installClock();
+    const clock = timers;
+    clock.enable({ apis: ["setTimeout"] });
     try {
       const pending = view.invalidateSymbols();
       const item = makePaneItem({ title: "Preview", filePath: defaultFile });
       paneItems.push(item);
       pane.addItem(item);
       pane.activateItem(item);
-      expect(view.symbolRefresh).toBeNull();
+      assert.equal(view.symbolRefresh, null);
       complete(registry.tree);
       await pending;
       clock.tick(200);
-      expect(view.item).toBe(item);
-      expect(view.element.querySelector(".breadcrumbs-symbol")).toBeNull();
-      expect(view.element.querySelector(".breadcrumbs-path").textContent).toBe("package.json");
+      assert.equal(view.item, item);
+      assert.equal(view.element.querySelector(".breadcrumbs-symbol"), null);
+      assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "package.json");
     } finally {
-      clock.uninstall();
+      clock.reset();
     }
   });
 
@@ -1172,7 +1219,8 @@ describe("breadcrumbs", () => {
     await view.symbolRefresh.promise;
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
-    const clock = installClock();
+    const clock = timers;
+    clock.enable({ apis: ["setTimeout"] });
     try {
       const pending = view.invalidateSymbols();
       registryDisposable.dispose();
@@ -1180,36 +1228,37 @@ describe("breadcrumbs", () => {
       replacement.tree[0].name = "Replacement";
       registryDisposable = main.consumeSymbolRegistry(replacement);
       await view.symbolRefresh.promise;
-      expect(view.symbolRefresh).toBeNull();
+      assert.equal(view.symbolRefresh, null);
       complete(null);
       await pending;
       clock.tick(200);
-      expect(view.symbolTree).toBe(replacement.tree);
-      expect(view.element.querySelector(".breadcrumbs-symbol").textContent).toBe("Replacement");
+      assert.equal(view.symbolTree, replacement.tree);
+      assert.equal(view.element.querySelector(".breadcrumbs-symbol").textContent, "Replacement");
     } finally {
-      clock.uninstall();
+      clock.reset();
     }
   });
 
-  it("cancels a replacement when the pane view is destroyed", async () => {
+  it("cancels a replacement when the pane view is destroyed", async (t) => {
     const registry = makeRegistry();
     registryDisposable = main.consumeSymbolRegistry(registry);
     await view.symbolRefresh.promise;
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
-    const clock = installClock();
+    const clock = timers;
+    clock.enable({ apis: ["setTimeout"] });
     try {
       const pending = view.invalidateSymbols();
       view.destroy();
-      const render = spyOn(view, "render").and.callThrough();
-      expect(view.symbolRefresh).toBeNull();
+      const render = t.mock.method(view, "render");
+      assert.equal(view.symbolRefresh, null);
       complete(registry.tree);
       await pending;
       clock.tick(200);
-      expect(render).not.toHaveBeenCalled();
-      expect(view.element.isConnected).toBe(false);
+      assert.equal(render.mock.callCount(), 0);
+      assert.equal(view.element.isConnected, false);
     } finally {
-      clock.uninstall();
+      clock.reset();
     }
   });
 });

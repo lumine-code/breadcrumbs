@@ -30,13 +30,8 @@ module.exports = [
     },
   },
   {
-    files: ["spec/**", "**/*-spec.js"],
-    languageOptions: {
-      globals: {
-        ...globals.jasmine,
-        waitForFrames: "readonly",
-      },
-    },
+    files: ["test/integration/**"],
+    languageOptions: { globals: { waitForFrames: "readonly" } },
     rules: {
       "n/no-missing-require": "off",
       "n/no-unpublished-require": "off",
