@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
 const { Emitter, Icon, Point, Range } = require("lumine");
 const PathSegments = require("../../lib/path-segments");
 
@@ -1145,24 +1146,19 @@ describe("breadcrumbs", () => {
     const registry = await renderNestedSymbols();
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
-    const clock = timers;
-    clock.enable({ apis: ["setTimeout"] });
-    try {
-      const pending = view.invalidateSymbols();
-      const item = makePaneItem({ title: "Preview", filePath: defaultFile });
-      paneItems.push(item);
-      pane.addItem(item);
-      pane.activateItem(item);
-      assert.equal(view.symbolRefresh, null);
-      complete(registry.tree);
-      await pending;
-      clock.tick(200);
-      assert.equal(view.item, item);
-      assert.equal(view.element.querySelector(".breadcrumbs-symbol"), null);
-      assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "package.json");
-    } finally {
-      clock.reset();
-    }
+    const pending = view.invalidateSymbols();
+    const item = makePaneItem({ title: "Preview", filePath: defaultFile });
+    paneItems.push(item);
+    pane.addItem(item);
+    pane.activateItem(item);
+    assert.equal(view.symbolRefresh, null);
+    complete(registry.tree);
+    await pending;
+    // Keep pane activation on the native clock through the old replacement deadline.
+    await delay(200);
+    assert.equal(view.item, item);
+    assert.equal(view.element.querySelector(".breadcrumbs-symbol"), null);
+    assert.equal(view.element.querySelector(".breadcrumbs-path").textContent, "package.json");
   });
 
   it("does not let an old request clear another registry's symbols", async () => {
