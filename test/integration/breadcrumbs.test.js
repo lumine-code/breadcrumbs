@@ -111,6 +111,26 @@ describe("breadcrumbs", () => {
     tempRoot,
     paneItems;
 
+  function createSourceDirectory() {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadcrumbs-"));
+    const source = path.join(tempRoot, "src");
+    fs.mkdirSync(source);
+    return source;
+  }
+
+  function selectNestedSymbol() {
+    const registry = makeRegistry();
+    registryDisposable = main.consumeSymbolRegistry(registry);
+    editor.setCursorBufferPosition([3, 0]);
+    return registry;
+  }
+
+  async function renderNestedSymbols() {
+    const registry = selectNestedSymbol();
+    await view.symbolRefresh.promise;
+    return registry;
+  }
+
   beforeEach(async () => {
     globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
     paneItems = [];
@@ -290,9 +310,7 @@ describe("breadcrumbs", () => {
   });
 
   it("shows and reveals the path of a file-backed non-editor item", (t) => {
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadcrumbs-"));
-    const source = path.join(tempRoot, "src");
-    fs.mkdirSync(source);
+    const source = createSourceDirectory();
     lumine.project.setPaths([tempRoot]);
     const item = makePaneItem({
       title: "sample.md Preview",
@@ -304,11 +322,7 @@ describe("breadcrumbs", () => {
     pane.activateItem(item);
 
     const treeView = {
-      revealPath: t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      ),
+      revealPath: t.mock.fn(async () => {}),
     };
     treeDisposable = main.consumeTreeViewSelection(treeView);
 
@@ -334,9 +348,7 @@ describe("breadcrumbs", () => {
   });
 
   it("shows the containing symbol path and jumps to a clicked symbol", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
+    selectNestedSymbol();
 
     await waitForFrames(() => view.element.querySelectorAll(".breadcrumbs-symbol").length === 2, {
       description: "the nested symbol path to render",
@@ -615,19 +627,13 @@ describe("breadcrumbs", () => {
   });
 
   it("reveals project path segments through tree-view.selection", async (t) => {
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadcrumbs-"));
-    const source = path.join(tempRoot, "src");
-    fs.mkdirSync(source);
+    const source = createSourceDirectory();
     const filePath = path.join(source, "sample.js");
     lumine.project.setPaths([tempRoot]);
     await editor.saveAs(filePath);
 
     const treeView = {
-      revealPath: t.mock.fn(
-        ((value) => () => {
-          return value;
-        })(Promise.resolve()),
-      ),
+      revealPath: t.mock.fn(async () => {}),
     };
     treeDisposable = main.consumeTreeViewSelection(treeView);
     view.render();
@@ -645,10 +651,8 @@ describe("breadcrumbs", () => {
   });
 
   it("keeps the project root for multiple roots or when configured", async () => {
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadcrumbs-"));
-    const source = path.join(tempRoot, "src");
+    const source = createSourceDirectory();
     const otherRoot = path.join(tempRoot, "other-root");
-    fs.mkdirSync(source);
     fs.mkdirSync(otherRoot);
     await editor.saveAs(path.join(source, "sample.js"));
 
@@ -705,9 +709,7 @@ describe("breadcrumbs", () => {
   });
 
   it("updates only file crumbs when project roots change", async () => {
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "breadcrumbs-"));
-    const source = path.join(tempRoot, "src");
-    fs.mkdirSync(source);
+    const source = createSourceDirectory();
     lumine.project.setPaths([]);
     await editor.saveAs(path.join(source, "sample.js"));
     registryDisposable = main.consumeSymbolRegistry(makeRegistry());
@@ -858,9 +860,7 @@ describe("breadcrumbs", () => {
     editor = savedEditor;
   });
   it("clears a current null symbol tree while retaining the file path", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
+    const registry = selectNestedSymbol();
     await waitForFrames(() => view.element.querySelector(".breadcrumbs-symbol"), {
       description: "the initial symbol path to render",
     });
@@ -891,10 +891,7 @@ describe("breadcrumbs", () => {
   });
 
   it("keeps symbol crumbs stable and interactive during a quick refresh", async (t) => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     const tree = view.symbolTree;
     const symbols = Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"));
     const replacement = [
@@ -967,10 +964,7 @@ describe("breadcrumbs", () => {
   });
 
   it("reuses unchanged crumbs while updating navigation to the replacement coordinates", async (t) => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     const buttons = Array.from(view.symbolContent.querySelectorAll("button"));
     const replace = t.mock.method(view.symbolContent, "replaceChildren");
     const replacement = makeRegistry().tree;
@@ -984,10 +978,7 @@ describe("breadcrumbs", () => {
   });
 
   it("cancels index preparation after an edit and ignores its late completion", async (t) => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     const previous = view.symbolTree;
     const symbols = Array.from(view.symbolContent.children);
     const SymbolPath = require("../../lib/symbol-path");
@@ -1010,10 +1001,7 @@ describe("breadcrumbs", () => {
   });
 
   it("retains interactive symbols throughout a slow replacement request", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     const filePath = view.fileContent.textContent;
     const symbols = Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"));
     let complete;
@@ -1041,10 +1029,7 @@ describe("breadcrumbs", () => {
   });
 
   it("applies an authoritative empty replacement tree", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     registry.getFileSymbolTree = async () => [];
     await view.invalidateSymbols();
     assert.deepEqual(view.symbolTree, []);
@@ -1053,10 +1038,7 @@ describe("breadcrumbs", () => {
   });
 
   it("accepts symbols when only the editor display changed during a request", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     const replacement = [{ ...registry.tree[0], name: "Updated" }];
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
@@ -1073,10 +1055,7 @@ describe("breadcrumbs", () => {
   });
 
   it("keeps the displayed generation until the newest replacement finishes", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     const tree = view.symbolTree;
     const pending = [];
     registry.getFileSymbolTree = () => new Promise((resolve) => pending.push(resolve));
@@ -1104,10 +1083,7 @@ describe("breadcrumbs", () => {
   });
 
   it("discards ranges returned after the buffer changed during a request", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     const tree = view.symbolTree;
     const symbols = Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"));
     let complete;
@@ -1131,10 +1107,7 @@ describe("breadcrumbs", () => {
   });
 
   it("cancels a replacement request when symbols are disabled", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
     const clock = timers;
@@ -1154,10 +1127,7 @@ describe("breadcrumbs", () => {
   });
 
   it("retains the pending replacement through unrelated file-path settings", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     const symbols = Array.from(view.element.querySelectorAll(".breadcrumbs-symbol"));
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
@@ -1172,10 +1142,7 @@ describe("breadcrumbs", () => {
   });
 
   it("cancels a replacement when switching to a different pane item", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
     const clock = timers;
@@ -1199,10 +1166,7 @@ describe("breadcrumbs", () => {
   });
 
   it("does not let an old request clear another registry's symbols", async () => {
-    const registry = makeRegistry();
-    registryDisposable = main.consumeSymbolRegistry(registry);
-    editor.setCursorBufferPosition([3, 0]);
-    await view.symbolRefresh.promise;
+    const registry = await renderNestedSymbols();
     let complete;
     registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
     const clock = timers;
