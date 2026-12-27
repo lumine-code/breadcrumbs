@@ -47,7 +47,7 @@ describe("Breadcrumbs runtime ownership", () => {
   });
   const view = () => main.controller.views.get(lumine.workspace.paneForItem(editor));
   function consume(name, version, method) {
-    consumers.push(hub.consume(name, version, (value) => main[method](value)));
+    consumers.push(hub.consume(name, version, (value, delivery) => main[method](value, delivery)));
   }
   function provide(name, version, value) {
     const provider = hub.provide(name, version, value);
@@ -133,6 +133,30 @@ describe("Breadcrumbs runtime ownership", () => {
       ],
     ]);
     second.dispose();
+  });
+
+  it("routes an existing crumb to the live provider during withdrawal without replacing its button", async (t) => {
+    const first = { revealPath: t.mock.fn() };
+    const last = { revealPath: t.mock.fn() };
+    consumers.push(
+      hub.consume("tree-view.selection", "^1", (service) => ({
+        dispose() {
+          if (service === last) view().element.querySelector(".breadcrumbs-path").click();
+        },
+      })),
+    );
+    consume("tree-view.selection", "^1", "consumeTreeViewSelection");
+    provide("tree-view.selection", "1.0.0", first);
+    const button = view().element.querySelector(".breadcrumbs-path");
+    const newest = provide("tree-view.selection", "1.0.0", last);
+    assert.equal(view().element.querySelector(".breadcrumbs-path"), button);
+    button.click();
+    newest.dispose();
+    await Promise.resolve();
+    assert.equal(view().element.querySelector(".breadcrumbs-path"), button);
+    assert.equal(first.revealPath.mock.callCount(), 1);
+    assert.equal(last.revealPath.mock.callCount(), 1);
+    assert.equal(first.revealPath.mock.calls[0].arguments[0], path.join(directory, "document.txt"));
   });
 
   it("does not add a pane view from a copied retired controller callback", () => {
