@@ -389,6 +389,31 @@ describe("breadcrumbs", () => {
     assert.deepEqual(symbols(), ["Outer", "inner"]);
   });
 
+  it("retains the symbol icon and retargets the label and click during selection", async (t) => {
+    const registry = makeRegistry();
+    registry.tree[0].children.push({
+      name: "next",
+      position: new Point(6, 1),
+      range: new Range([6, 0], [8, 0]),
+      children: [],
+    });
+    registryDisposable = main.consumeSymbolRegistry(registry);
+    editor.setCursorBufferPosition([3, 0]);
+    await waitForFrames(() => view.element.querySelectorAll(".breadcrumbs-symbol").length === 2);
+    const button = view.element.querySelectorAll(".breadcrumbs-symbol")[1];
+    const icon = button.querySelector(".breadcrumbs-icon");
+    const label = button.querySelector(".breadcrumbs-label").firstChild;
+    const apply = t.mock.method(lumine.icons, "applyTo");
+    editor.selectToBufferPosition([7, 0]);
+    assert.equal(view.element.querySelectorAll(".breadcrumbs-symbol")[1], button);
+    assert.equal(button.querySelector(".breadcrumbs-icon"), icon);
+    assert.equal(button.querySelector(".breadcrumbs-label").firstChild, label);
+    assert.equal(label.data, "next");
+    assert.equal(apply.mock.callCount(), 0);
+    button.click();
+    assert.deepEqual(editor.getCursorBufferPosition().serialize(), [6, 1]);
+  });
+
   it("does no DOM, icon, or scroll work while the active symbol is unchanged", async (t) => {
     registryDisposable = main.consumeSymbolRegistry(makeRegistry());
     editor.setCursorBufferPosition([3, 0]);
@@ -899,7 +924,7 @@ describe("breadcrumbs", () => {
       {
         ...tree[0],
         name: "Updated",
-        children: [{ ...tree[0].children[0], name: "updated" }],
+        children: [{ ...tree[0].children[0], name: "updated", position: new Point(3, 1) }],
       },
     ];
     const symbolReplacement = t.mock.method(view.symbolContent, "replaceChildren");
@@ -919,7 +944,10 @@ describe("breadcrumbs", () => {
       complete(replacement);
       await pending;
       assert.equal(view.symbolTree, replacement);
-      assert.equal(symbolReplacement.mock.callCount(), 1);
+      assert.equal(symbolReplacement.mock.callCount(), 0);
+      const current = view.element.querySelectorAll(".breadcrumbs-symbol");
+      assert.equal(current[0], symbols[0]);
+      assert.equal(current[1], symbols[1]);
       assert.deepEqual(
         Array.from(
           view.element.querySelectorAll(".breadcrumbs-symbol"),
@@ -929,8 +957,10 @@ describe("breadcrumbs", () => {
       );
       clock.tick(1);
       assert.equal(view.symbolTree, replacement);
-      assert.equal(symbolReplacement.mock.callCount(), 1);
+      assert.equal(symbolReplacement.mock.callCount(), 0);
       assert.equal(view.symbolRefresh, null);
+      symbols[1].click();
+      assert.equal(editor.getCursorBufferPosition().isEqual([3, 1]), true);
     } finally {
       clock.reset();
     }
