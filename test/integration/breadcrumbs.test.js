@@ -227,6 +227,116 @@ describe("breadcrumbs", () => {
     }
   });
 
+  it("measures a changed path after layout and follows the newest right edge", async (t) => {
+    view.scrollFrame.cancel();
+    const bar = view.element;
+    bar.style.width = "136px";
+    view.content.style.width = "800px";
+    const width = t.mock.getter(bar, "scrollWidth");
+    let next;
+    const schedule = t.mock.method(view.scrollFrame, "schedule", (_owner, callback) => {
+      next = callback;
+    });
+    view.scheduleScrollToEnd();
+    next();
+    assert.equal(width.mock.callCount(), 0);
+    view.content.style.width = "1200px";
+    // A later cursor callback in the same frame can publish another label.
+    // The pending observation must still read that final width this frame.
+    view.scheduleScrollToEnd();
+    assert.equal(schedule.mock.callCount(), 1);
+    await waitForFrames(() => bar.scrollLeft > 0, {
+      description: "the changed breadcrumb path to follow its last segment",
+    });
+    assert.ok(bar.scrollWidth >= 1200);
+    assert.ok(Math.abs(bar.scrollLeft + bar.clientWidth - bar.scrollWidth) < 1);
+
+    // Replacing a label by one of the same width must still follow the end.
+    bar.scrollLeft = 0;
+    view.scheduleScrollToEnd();
+    next();
+    await waitForFrames(() => bar.scrollLeft > 0);
+    assert.ok(Math.abs(bar.scrollLeft + bar.clientWidth - bar.scrollWidth) < 1);
+    bar.scrollLeft = 0;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    assert.equal(bar.scrollLeft, 0);
+  });
+
+  it("retires the width read if the bar is hidden before layout", async (t) => {
+    view.scrollFrame.cancel();
+    const bar = view.element;
+    let next;
+    t.mock.method(view.scrollFrame, "schedule", (_owner, callback) => {
+      next = callback;
+    });
+    const read = t.mock.getter(bar, "scrollWidth");
+    view.scheduleScrollToEnd();
+    next();
+    lumine.config.set("breadcrumbs.enabled", false);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    assert.equal(read.mock.callCount(), 0);
+    assert.equal(bar.hidden, true);
+  });
+
+  it("publishes the final selection symbol after a scroll step and before paint", async (t) => {
+    await renderNestedSymbols();
+    const element = editor.getElement();
+    const render = t.mock.method(view, "render");
+    const labels = () =>
+      Array.from(view.symbolContent.querySelectorAll("button"), (item) => item.textContent);
+    assert.deepEqual(labels(), ["Outer", "inner"]);
+    element.emitter.emit("did-start-scroll-animation");
+    try {
+      editor.selectToBufferPosition([7, 0], { autoscroll: false });
+      editor.selectToBufferPosition([1, 0], { autoscroll: false });
+      assert.equal(render.mock.callCount(), 0);
+      await Promise.resolve();
+      assert.equal(render.mock.callCount(), 1);
+      assert.deepEqual(labels(), ["Outer"]);
+      editor.selectToBufferPosition([4, 0], { autoscroll: false });
+      lumine.config.set("breadcrumbs.symbolPath", "off");
+      const calls = render.mock.callCount();
+      await Promise.resolve();
+      assert.equal(render.mock.callCount(), calls);
+      assert.deepEqual(labels(), []);
+    } finally {
+      element.emitter.emit("did-end-scroll-animation");
+    }
+    lumine.config.set("breadcrumbs.symbolPath", "on");
+    await waitForFrames(() => labels().length === 2);
+    editor.selectToBufferPosition([1, 0], { autoscroll: false });
+    assert.deepEqual(labels(), ["Outer"]);
+  });
+
+  it("resolves an immediate click against the last scroll step and rejects a retired symbol", async () => {
+    const registry = makeRegistry();
+    registry.tree[0].children.push({
+      name: "next",
+      position: new Point(6, 1),
+      range: new Range([6, 0], [8, 0]),
+      children: [],
+    });
+    registryDisposable = main.consumeSymbolRegistry(registry);
+    editor.setCursorBufferPosition([3, 0]);
+    await waitForFrames(() => view.symbolContent.querySelectorAll("button").length === 2);
+    const inner = view.symbolContent.querySelectorAll("button")[1];
+    const element = editor.getElement();
+    element.emitter.emit("did-start-scroll-animation");
+    try {
+      editor.selectToBufferPosition([7, 0], { autoscroll: false });
+      inner.click();
+      assert.deepEqual(editor.getCursorBufferPosition().toArray(), [6, 1]);
+      editor.setCursorBufferPosition([1, 0], { autoscroll: false });
+      assert.equal(inner.parentNode, null);
+      inner.click();
+      assert.deepEqual(editor.getCursorBufferPosition().toArray(), [1, 0]);
+    } finally {
+      element.emitter.emit("did-end-scroll-animation");
+    }
+  });
+
   it("detaches the bar after the last pane item is closed", async () => {
     await pane.destroyItem(editor);
     assert.equal(view.item, null);
@@ -759,6 +869,11 @@ describe("breadcrumbs", () => {
 
     paths[0].click();
     globalThis.assertCalledWith(treeView.revealPath, source, { show: true });
+
+    lumine.config.set("breadcrumbs.filePath", "off");
+    assert.equal(view.fileContent.contains(paths[0]), false);
+    paths[0].click();
+    assert.equal(treeView.revealPath.mock.callCount(), 1);
   });
 
   it("keeps the project root for multiple roots or when configured", async () => {
