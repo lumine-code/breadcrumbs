@@ -290,6 +290,48 @@ describe("breadcrumbs", () => {
     );
   });
 
+  it("keeps the common project path and its icon subscriptions when switching files", (t) => {
+    const source = createSourceDirectory();
+    lumine.project.setPaths([tempRoot]);
+    const first = makePaneItem({ filePath: path.join(source, "lib", "first.js") });
+    const second = makePaneItem({ filePath: path.join(source, "lib", "second.js") });
+    paneItems.push(first, second);
+    pane.activateItem(first);
+    const apply = t.mock.method(lumine.icons, "applyTo");
+    const paths = () => [...view.fileContent.querySelectorAll(".breadcrumbs-path")];
+    const [directory, nested, original] = paths();
+    pane.activateItem(second);
+    const current = paths();
+    assert.deepEqual(
+      current.map((node) => node.textContent),
+      ["src", "lib", "second.js"],
+    );
+    assert.equal(current[0], directory);
+    assert.equal(current[1], nested);
+    assert.notEqual(current[2], original);
+    assert.equal(apply.mock.callCount(), 1);
+    second.setPath(path.join(source, "other.js"));
+    assert.deepEqual(
+      paths().map((node) => node.textContent),
+      ["src", "other.js"],
+    );
+    assert.equal(paths()[0], directory);
+    assert.equal(view.fileContent.querySelectorAll(".breadcrumbs-separator").length, 1);
+    assert.equal(nested.isConnected, false);
+  });
+
+  it("follows pathless items gaining or losing a path even in symbol-only mode", () => {
+    lumine.config.set("breadcrumbs.filePath", "off");
+    const item = makePaneItem({ filePath: null });
+    paneItems.push(item);
+    pane.activateItem(item);
+    assert.equal(view.element.hidden, true);
+    item.setPath(defaultFile);
+    assert.equal(view.element.hidden, false);
+    item.setPath(null);
+    assert.equal(view.element.hidden, true);
+  });
+
   it("shows a non-editor item when it gains a path and hides it when the path is removed", () => {
     const item = makePaneItem({ title: "Preview", filePath: null });
     paneItems.push(item);
@@ -474,6 +516,49 @@ describe("breadcrumbs", () => {
     editor.setCursorBufferPosition([4, 0]);
     assert.equal(registry.getFileSymbolTree.mock.callCount(), 0);
     assert.equal(render.mock.callCount(), 0);
+  });
+
+  it("skips cursor lookups while an unsaved editor is hidden, then subscribes on save", async (t) => {
+    const untitled = await lumine.workspace.open();
+    t.after(() => untitled.destroy());
+    untitled.setGrammar(lumine.grammars.grammarForScopeName("text.plain"));
+    untitled.setText("text\n".repeat(12));
+    lumine.config.set("breadcrumbs.filePath", "off");
+    lumine.config.set("breadcrumbs.showUnsavedEditors", false);
+    const registry = makeRegistry();
+    const query = t.mock.method(registry, "getFileSymbolTree");
+    registryDisposable = main.consumeSymbolRegistry(registry);
+    const render = t.mock.method(view, "render");
+    untitled.setCursorBufferPosition([3, 0]);
+    registry.invalidate(untitled);
+    await Promise.resolve();
+    assert.equal(view.element.hidden, true);
+    assert.equal(query.mock.callCount(), 0);
+    assert.equal(render.mock.callCount(), 0);
+    await untitled.saveAs(path.join(createSourceDirectory(), "saved.txt"));
+    await waitForFrames(() => view.symbolContent.textContent.includes("inner"));
+    assert.equal(view.element.hidden, false);
+    untitled.setCursorBufferPosition([0, 0]);
+    assert.equal(view.symbolContent.textContent, "Outer");
+  });
+
+  it("queries only the final cursor position in a burst of local path changes", async (t) => {
+    const registry = makeRegistry();
+    registry.tree = null;
+    registry.getFileSymbolPath = t.mock.fn(async (_item, position) => ({
+      path: [{ name: `row-${position.row}`, position }],
+    }));
+    registryDisposable = main.consumeSymbolRegistry(registry);
+    await view.symbolRefresh.promise;
+    registry.getFileSymbolPath.mock.resetCalls();
+    for (let row = 1; row < 9; row++) editor.setCursorBufferPosition([row, 0]);
+    await waitForFrames(() => view.symbolContent.textContent === "row-8");
+    assert.equal(registry.getFileSymbolPath.mock.callCount(), 1);
+    editor.setCursorBufferPosition([1, 0]);
+    registryDisposable.dispose();
+    await Promise.resolve();
+    assert.equal(registry.getFileSymbolPath.mock.callCount(), 1);
+    assert.equal(view.symbolContent.textContent, "");
   });
 
   it("uses and live-updates the shared kind icon registry", async () => {
