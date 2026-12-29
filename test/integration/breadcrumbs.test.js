@@ -671,6 +671,44 @@ describe("breadcrumbs", () => {
     assert.equal(view.symbolContent.textContent, "");
   });
 
+  it("waits for symbol invalidation when edits move the cursor during a pending lookup", async (t) => {
+    const registry = makeRegistry();
+    registry.tree = null;
+    const first = Promise.withResolvers();
+    const lookup = t.mock.fn(async (_item, position) => ({
+      path: [{ name: position.toString(), position }],
+    }));
+    lookup.mock.mockImplementationOnce(() => first.promise);
+    registry.getFileSymbolPath = lookup;
+    registryDisposable = main.consumeSymbolRegistry(registry);
+    const pending = view.symbolRefresh.promise;
+    const signal = lookup.mock.calls[0].arguments[2].signal;
+    for (const letter of "abcdefgh") {
+      editor.insertText(letter);
+      await Promise.resolve();
+    }
+    assert.ok(signal.aborted);
+    first.resolve({ path: [{ name: "obsolete", position: new Point(0, 0) }] });
+    await pending;
+    assert.equal(lookup.mock.callCount(), 1);
+    assert.equal(view.symbolContent.textContent, "");
+    registry.invalidate(editor);
+    await view.symbolRefresh.promise;
+    assert.equal(lookup.mock.callCount(), 2);
+    assert.equal(view.symbolContent.textContent, editor.getCursorBufferPosition().toString());
+    editor.insertText("x");
+    await Promise.resolve();
+    assert.equal(lookup.mock.callCount(), 2);
+    editor.setCursorBufferPosition([3, 0]);
+    await waitForFrames(() => view.symbolContent.textContent === new Point(3, 0).toString());
+    assert.equal(lookup.mock.callCount(), 3);
+    // A background edit after the cursor must not consume a later manual move.
+    editor.getBuffer().insert(editor.getBuffer().getEndPosition(), "x");
+    editor.setCursorBufferPosition([5, 0]);
+    await waitForFrames(() => view.symbolContent.textContent === new Point(5, 0).toString());
+    assert.equal(lookup.mock.callCount(), 4);
+  });
+
   it("uses and live-updates the shared kind icon registry", async () => {
     registryDisposable = main.consumeSymbolRegistry(makeRegistry());
     editor.setCursorBufferPosition([3, 0]);
