@@ -1144,6 +1144,68 @@ describe("breadcrumbs", () => {
     }
   });
 
+  it("withdraws symbols after a source switch without restarting the grace period on refresh", async () => {
+    const registry = await renderNestedSymbols();
+    const original = view.symbolTree;
+    const file = view.fileContent.firstElementChild;
+    const pending = [];
+    registry.getDocumentSourceState = () => ({ sourceId: "manual" });
+    registry.getFileSymbolTree = () => new Promise((resolve) => pending.push(resolve));
+    timers.enable({ apis: ["setTimeout"] });
+    try {
+      const superseded = view.invalidateSymbols();
+      timers.tick(100);
+      const current = view.invalidateSymbols();
+      timers.tick(99);
+      assert.equal(view.symbolTree, original);
+      assert.equal(view.symbolContent.querySelectorAll("button").length, 2);
+      timers.tick(1);
+      assert.equal(view.symbolTree, null);
+      assert.equal(view.symbolContent.childElementCount, 0);
+      assert.equal(view.fileContent.firstElementChild, file);
+      pending[0](original);
+      await superseded;
+      assert.equal(view.symbolContent.childElementCount, 0);
+      pending[1]([{ ...original[0], name: "Semantic", children: [] }]);
+      await current;
+      assert.equal(view.symbolContent.textContent, "Semantic");
+      assert.equal(view.fileContent.firstElementChild, file);
+    } finally {
+      timers.reset();
+    }
+  });
+
+  it("retains the original source on a rapid return and never clears a newer response", async () => {
+    const registry = await renderNestedSymbols();
+    const tree = view.symbolTree;
+    const original = [...view.symbolContent.children];
+    let sourceId = "manual";
+    const pending = [];
+    registry.getDocumentSourceState = () => ({ sourceId });
+    registry.getFileSymbolTree = () => new Promise((resolve) => pending.push(resolve));
+    timers.enable({ apis: ["setTimeout"] });
+    try {
+      const manual = view.invalidateSymbols();
+      timers.tick(150);
+      sourceId = null;
+      const restored = view.invalidateSymbols();
+      timers.tick(5000);
+      assert.deepEqual([...view.symbolContent.children], original);
+      pending[0](null);
+      pending[1](tree);
+      await Promise.all([manual, restored]);
+      sourceId = "another";
+      const newest = view.invalidateSymbols();
+      timers.tick(50);
+      pending[2]([{ ...tree[0], name: "Current", children: [] }]);
+      await newest;
+      timers.tick(5000);
+      assert.equal(view.symbolContent.textContent, "Current");
+    } finally {
+      timers.reset();
+    }
+  });
+
   it("applies an authoritative empty replacement tree", async () => {
     const registry = await renderNestedSymbols();
     registry.getFileSymbolTree = async () => [];

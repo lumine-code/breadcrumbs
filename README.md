@@ -19,7 +19,7 @@ To install `breadcrumbs` search for it in the Install pane of the Lumine setting
 
 Symbol breadcrumbs require the `symbol` package and a compatible symbol provider. The active item path or enabled title fallback remains available without them.
 
-Selecting a document symbol source in `symbol` also updates breadcrumbs and the outline. A file choice affects that editor, and a grammar preference applies to editors without a file choice. Auto restores the hub's normal source preference and fallback. File crumbs remain available while the selected source is loading or unavailable.
+Selecting a document symbol source in `symbol` also updates breadcrumbs and the outline. A file choice affects that editor, and a grammar preference applies to editors without a file choice. Auto restores the hub's normal source preference and fallback. After a source switch, previous symbols remain visible for up to 200 ms while the new source loads. Edits within the same source keep the current symbols until the refresh finishes. File crumbs remain available while the selected source is loading or unavailable.
 
 Breadcrumbs reuse an available symbol tree. When the selected provider has a local path query, Breadcrumbs can fetch the enclosing symbols around the cursor and refresh them as the cursor moves.
 
