@@ -2,11 +2,18 @@
   box-sizing: border-box;
   flex: 0 0 auto;
   min-height: 28px;
-  overflow-x: auto;
-  overflow-y: hidden;
   color: var(--text-color-subtle);
   background-color: var(--tab-background-color-active);
   border-bottom: 1px solid var(--base-border-color);
+}
+
+.breadcrumbs-viewport {
+  /* Localize layout to the scrolling row. Its child keeps the full natural
+     width so a long path can always reach the last symbol. */
+  contain: layout size;
+  height: 27px;
+  overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 
@@ -14,7 +21,7 @@
   display: none;
 }
 
-.breadcrumbs::-webkit-scrollbar {
+.breadcrumbs-viewport::-webkit-scrollbar {
   display: none;
 }
 
@@ -23,7 +30,7 @@
   align-items: center;
   width: max-content;
   min-width: 100%;
-  height: 27px;
+  height: 100%;
   padding: 0 6px;
   white-space: nowrap;
 }

@@ -219,7 +219,7 @@ describe("breadcrumbs", () => {
         workspace.getMainWindow().getDOMWindow(),
       );
 
-      const width = t.mock.getter(view.element, "scrollWidth");
+      const width = t.mock.getter(view.viewport, "scrollWidth");
       callbacks[0](1);
       assert.equal(width.mock.callCount(), 0);
     } finally {
@@ -229,8 +229,8 @@ describe("breadcrumbs", () => {
 
   it("measures a changed path after layout and follows the newest right edge", async (t) => {
     view.scrollFrame.cancel();
-    const bar = view.element;
-    bar.style.width = "136px";
+    const bar = view.viewport;
+    view.element.style.width = "136px";
     view.content.style.width = "800px";
     const width = t.mock.getter(bar, "scrollWidth");
     let next;
@@ -270,7 +270,7 @@ describe("breadcrumbs", () => {
     t.mock.method(view.scrollFrame, "schedule", (_owner, callback) => {
       next = callback;
     });
-    const read = t.mock.getter(bar, "scrollWidth");
+    const read = t.mock.getter(view.viewport, "scrollWidth");
     view.scheduleScrollToEnd();
     next();
     lumine.config.set("breadcrumbs.enabled", false);
@@ -281,8 +281,8 @@ describe("breadcrumbs", () => {
   });
 
   it("keeps long symbol labels reachable as the path overflows and shrinks", async () => {
-    const bar = view.element;
-    bar.style.width = "190px";
+    const bar = view.viewport;
+    view.element.style.width = "190px";
     const registry = makeRegistry();
     const nested = registry.tree[0].children[0];
     nested.name = "inner".repeat(24);
@@ -293,6 +293,9 @@ describe("breadcrumbs", () => {
     });
     const last = view.symbolContent.lastElementChild;
     const checkEnd = () => {
+      assert.equal(bar.clientWidth, 190);
+      assert.equal(view.element.scrollWidth, bar.clientWidth, "one scrollport inside the pane");
+      assert.equal(view.element.scrollLeft, 0);
       assert.equal(view.content.clientWidth, bar.scrollWidth);
       assert.ok(last.offsetWidth > bar.clientWidth, "the long name keeps its natural width");
       const gap = bar.getBoundingClientRect().right - last.getBoundingClientRect().right;
@@ -308,7 +311,7 @@ describe("breadcrumbs", () => {
       description: "the replacement label to extend the scrollable range",
     });
     checkEnd();
-    bar.style.width = "640px";
+    view.element.style.width = "640px";
     editor.setCursorBufferPosition([1, 0], { autoscroll: false });
     await waitForFrames(() => bar.scrollLeft === 0, {
       description: "the shorter path to fit again",
