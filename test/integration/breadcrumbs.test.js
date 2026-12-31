@@ -280,6 +280,43 @@ describe("breadcrumbs", () => {
     assert.equal(bar.hidden, true);
   });
 
+  it("keeps long symbol labels reachable as the path overflows and shrinks", async () => {
+    const bar = view.element;
+    bar.style.width = "190px";
+    const registry = makeRegistry();
+    const nested = registry.tree[0].children[0];
+    nested.name = "inner".repeat(24);
+    registryDisposable = main.consumeSymbolRegistry(registry);
+    editor.setCursorBufferPosition([3, 0]);
+    await waitForFrames(() => bar.scrollLeft > 0 && view.symbolContent.children.length > 0, {
+      description: "the first long path to scroll into view",
+    });
+    const last = view.symbolContent.lastElementChild;
+    const checkEnd = () => {
+      assert.equal(view.content.clientWidth, bar.scrollWidth);
+      assert.ok(last.offsetWidth > bar.clientWidth, "the long name keeps its natural width");
+      const gap = bar.getBoundingClientRect().right - last.getBoundingClientRect().right;
+      assert.ok(Math.abs(gap - 6) < 1, `trailing inset was ${gap}px`);
+    };
+    checkEnd();
+    const previous = bar.scrollWidth;
+    registry.tree = [
+      { ...registry.tree[0], children: [{ ...nested, name: nested.name.repeat(2) }] },
+    ];
+    await view.invalidateSymbols();
+    await waitForFrames(() => bar.scrollLeft + bar.clientWidth > previous, {
+      description: "the replacement label to extend the scrollable range",
+    });
+    checkEnd();
+    bar.style.width = "640px";
+    editor.setCursorBufferPosition([1, 0], { autoscroll: false });
+    await waitForFrames(() => bar.scrollLeft === 0, {
+      description: "the shorter path to fit again",
+    });
+    assert.equal(bar.scrollWidth, bar.clientWidth);
+    assert.equal(view.content.clientWidth, bar.clientWidth);
+  });
+
   it("publishes the final selection symbol after a scroll step and before paint", async (t) => {
     await renderNestedSymbols();
     const element = editor.getElement();
@@ -598,6 +635,37 @@ describe("breadcrumbs", () => {
       symbolCrumbs,
     );
     assert.equal(document.activeElement, focusedCrumb);
+  });
+
+  it("keeps a focused parent and its icon while entering and leaving a child scope", async (t) => {
+    const registry = await renderNestedSymbols();
+    const buttons = () => view.symbolContent.querySelectorAll("button");
+    const [parent, child] = buttons();
+    const icon = parent.querySelector(".breadcrumbs-icon");
+    const apply = t.mock.method(lumine.icons, "applyTo");
+    parent.focus();
+    assert.ok(document.activeElement === parent, "focus starts on the outer symbol");
+    editor.setCursorBufferPosition([1, 0], { autoscroll: false });
+    assert.ok(!child.isConnected);
+    assert.ok(buttons()[0] === parent, "leaving the inner scope preserves the outer button");
+    assert.ok(document.activeElement === parent, "the parent retains keyboard focus");
+    assert.equal(apply.mock.callCount(), 0);
+    editor.selectToBufferPosition([3, 0], { autoscroll: false });
+    assert.equal(buttons().length, 2);
+    assert.ok(buttons()[0] === parent && parent.querySelector(".breadcrumbs-icon") === icon);
+    assert.ok(document.activeElement === parent);
+    assert.equal(apply.mock.callCount(), 1, "subscribe only the new child");
+    child.click();
+    assert.deepEqual(editor.getCursorBufferPosition().toArray(), [3, 0]);
+
+    registry.tree = [
+      { ...registry.tree[0], position: new Point(1, 1), name: "Renamed", children: [] },
+    ];
+    await view.invalidateSymbols();
+    assert.ok(buttons()[0] === parent);
+    assert.equal(parent.textContent, "Renamed");
+    parent.click();
+    assert.deepEqual(editor.getCursorBufferPosition().toArray(), [1, 1]);
   });
 
   it("does not fetch or react to cursors while symbols or breadcrumbs are off", async (t) => {
