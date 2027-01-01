@@ -320,6 +320,128 @@ describe("breadcrumbs", () => {
     assert.equal(view.content.clientWidth, bar.clientWidth);
   });
 
+  async function overflowNestedPath(name) {
+    view.element.style.width = "380px";
+    const registry = makeRegistry();
+    registry.tree[0].name = "Outer".repeat(20);
+    registry.tree[0].children[0].name = name;
+    registryDisposable = main.consumeSymbolRegistry(registry);
+    editor.setCursorBufferPosition([3, 0]);
+    await waitForFrames(
+      () => view.viewport.scrollLeft > 0 && !view.scrollFrame.pending && !view.scrollMeasurement,
+      {
+        description: "the overflowing nested symbol to reach the trailing edge",
+      },
+    );
+    const width = view.viewport.clientWidth;
+    assert.ok(width > 0 && view.viewport.scrollWidth > width);
+    return view.viewport;
+  }
+
+  it("keeps the path steady through a scrolling selection and settles at the final symbol", async () => {
+    const bar = await overflowNestedPath("i");
+    const initial = bar.scrollLeft;
+    const parent = view.symbolContent.querySelector("button");
+    const left = parent.getBoundingClientRect().left;
+    const element = editor.getElement();
+    element.emitter.emit("did-start-scroll-animation");
+    try {
+      for (const row of [1, 4, 1]) {
+        editor.selectToBufferPosition([row, 0], { autoscroll: false });
+        await Promise.resolve();
+        await waitForFrames(() => !view.scrollFrame.pending && !view.scrollMeasurement, {
+          description: "the current selection path to be measured",
+        });
+        assert.equal(view.symbolContent.querySelectorAll("button").length, row === 1 ? 1 : 2);
+        assert.ok(Math.abs(bar.scrollLeft - initial) <= 1, "keeps the horizontal position");
+        assert.ok(
+          Math.abs(parent.getBoundingClientRect().left - left) <= 1,
+          "keeps the parent in place",
+        );
+      }
+    } finally {
+      element.emitter.emit("did-end-scroll-animation");
+    }
+    await waitForFrames(() => bar.scrollLeft < initial - 1, {
+      description: "the shortened path to settle",
+    });
+    assert.equal(bar.scrollWidth, view.content.scrollWidth);
+    assert.ok(Math.abs(bar.scrollLeft + bar.clientWidth - bar.scrollWidth) <= 1);
+  });
+
+  it("prevents oscillation across the overflow threshold and releases the width when switching tabs", async () => {
+    const bar = await overflowNestedPath("small");
+    const width = bar.scrollWidth;
+    view.element.style.width = width - 18 + "px";
+    view.scheduleScrollToEnd();
+    await waitForFrames(() => bar.scrollLeft > 0 && bar.scrollLeft < 30 && !view.scrollMeasurement);
+    const initial = bar.scrollLeft;
+    const element = editor.getElement();
+    element.emitter.emit("did-start-scroll-animation");
+    try {
+      editor.selectToBufferPosition([1, 0], { autoscroll: false });
+      await Promise.resolve();
+      await waitForFrames(() => !view.scrollFrame.pending && !view.scrollMeasurement);
+      assert.ok(Math.abs(bar.scrollLeft - initial) <= 1, "keeps the last small overflow");
+      const item = makePaneItem({ filePath: path.join(path.dirname(defaultFile), "a.txt") });
+      paneItems.push(item);
+      pane.addItem(item);
+      pane.activateItem(item);
+      assert.equal(bar.querySelector(".breadcrumbs-selection-space"), null);
+      assert.equal(bar.scrollLeft, 0);
+      assert.equal(bar.clientWidth, bar.scrollWidth);
+    } finally {
+      element.emitter.emit("did-end-scroll-animation");
+    }
+  });
+
+  it("keeps the current parent readable when leaving a symbol wider than the viewport", async () => {
+    const bar = await overflowNestedPath("veryLong".repeat(40));
+    const initial = bar.scrollLeft;
+    const element = editor.getElement();
+    element.emitter.emit("did-start-scroll-animation");
+    try {
+      editor.selectToBufferPosition([1, 0], { autoscroll: false });
+      await Promise.resolve();
+      await waitForFrames(() => !view.scrollFrame.pending && !view.scrollMeasurement);
+      assert.ok(initial - bar.scrollLeft > bar.clientWidth);
+      assert.equal(bar.scrollWidth, view.content.scrollWidth);
+      const current = view.symbolContent.querySelector("button");
+      assert.ok(
+        Math.abs(bar.getBoundingClientRect().right - current.getBoundingClientRect().right - 6) <=
+          1,
+      );
+    } finally {
+      element.emitter.emit("did-end-scroll-animation");
+    }
+  });
+
+  it("drops the previous selection width when the pane moves to another window", async () => {
+    const bar = await overflowNestedPath("i");
+    const element = editor.getElement();
+    const { workspace } = lumine;
+    let extra;
+    element.emitter.emit("did-start-scroll-animation");
+    try {
+      editor.selectToBufferPosition([1, 0], { autoscroll: false });
+      await Promise.resolve();
+      const pad = bar.querySelector(".breadcrumbs-selection-space");
+      assert.ok(pad?.isConnected, "temporary width active in the original window");
+      extra = await workspace.detachPane(pane);
+      assert.ok(!pad.isConnected, "no retained width in the new window");
+      assert.ok(
+        bar.ownerDocument === extra.getDOMWindow().document,
+        "same path moved with its pane",
+      );
+      await workspace.attachWindow(extra);
+      assert.equal(bar.querySelector(".breadcrumbs-selection-space"), null);
+      assert.equal(bar.scrollWidth, view.content.scrollWidth);
+    } finally {
+      element.emitter.emit("did-end-scroll-animation");
+      if (extra) await workspace.discardEditorWindows();
+    }
+  });
+
   it("publishes the final selection symbol after a scroll step and before paint", async (t) => {
     await renderNestedSymbols();
     const element = editor.getElement();
